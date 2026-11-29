@@ -295,6 +295,7 @@ class DeskActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         me = this
         super.onCreate(savedInstanceState)
+        MeSettings.ensureFlagsLoaded(this)
         returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
 
         if (MeService.me == null) {
@@ -1776,7 +1777,7 @@ class DeskActivity : AppCompatActivity() {
                 KeyEvent.ACTION_DOWN -> {
                     if (event.repeatCount == 0 && confirmKeyDownCode == 0) {
                         // 小智启用时先判双击：第二击直接唤醒，不排菜单也不排队单击
-                        if (MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI) &&
+                        if (MeSettings.xiaozhiEnabled &&
                             xiaozhiClickGate.onDown(
                                 System.currentTimeMillis(),
                                 true
@@ -1812,7 +1813,7 @@ class DeskActivity : AppCompatActivity() {
                         resetConfirmKeyLongPress()
                         if (wasLongPress) return true
                         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
-                            if (MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)) {
+                            if (MeSettings.xiaozhiEnabled) {
                                 when (xiaozhiClickGate.onUp(
                                     System.currentTimeMillis(),
                                     true,
@@ -1841,8 +1842,8 @@ class DeskActivity : AppCompatActivity() {
             }
         }
         when (event.action) {
-            KeyEvent.ACTION_DOWN -> if (MeService.me?.keyHandle(event.keyCode, true) == true) return true
-            KeyEvent.ACTION_UP -> if (MeService.me?.keyHandle(event.keyCode, false) == true) return true
+            KeyEvent.ACTION_DOWN -> if (MeService.me?.keyHandle(event.keyCode, true, event.repeatCount) == true) return true
+            KeyEvent.ACTION_UP -> if (MeService.me?.keyHandle(event.keyCode, false, event.repeatCount) == true) return true
         }
         return super.dispatchKeyEvent(event)
     }

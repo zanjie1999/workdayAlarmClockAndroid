@@ -197,6 +197,7 @@ class ClockActivity : AppCompatActivity() {
         me = this
 
         super.onCreate(savedInstanceState)
+        MeSettings.ensureFlagsLoaded(this)
         returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
         enterClockModeAfterLayout = (lastCustomNonConfigurationInstance as? Boolean)
             ?: (
@@ -372,13 +373,13 @@ class ClockActivity : AppCompatActivity() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 // 小智启用时把单击延后到"确认不是双击"再执行，给双击唤醒让路；
                 // 未启用时保持原来的零延迟
-                if (MeSettings.isEnabled(this@ClockActivity, MeSettings.KEY_XIAOZHI)) return false
+                if (MeSettings.xiaozhiEnabled) return false
                 performSingleTap()
                 return true
             }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (!MeSettings.isEnabled(this@ClockActivity, MeSettings.KEY_XIAOZHI)) return false
+                if (!MeSettings.xiaozhiEnabled) return false
                 performSingleTap()
                 return true
             }
@@ -1183,12 +1184,12 @@ class ClockActivity : AppCompatActivity() {
         if (clockMode) {
             when (keyEvent?.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (MeService.me?.keyHandle(keyEvent.keyCode, true) == true) {
+                    if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
                         return true
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    if (MeService.me?.keyHandle(keyEvent.keyCode, false) == true) {
+                    if (MeService.me?.keyHandle(keyEvent.keyCode, false, keyEvent.repeatCount) == true) {
                         return true
                     }
                 }

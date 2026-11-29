@@ -301,6 +301,10 @@ class MeService : Service() {
         super.onCreate()
         // 尽早放宽 HTTPS 校验并打开 TLS1.2，老系统才能访问更新/歌词这些接口
         UnsafeHttps.install()
+        // 按键绑定读进内存，之后按键只查内存表
+        KeyBindings.ensureLoaded(this)
+        // 按键路径要用的开关也读进内存
+        MeSettings.ensureFlagsLoaded(this)
         ambientBrightness = AmbientBrightnessController(this) { message ->
             print2LogView(message)
         }
@@ -2430,7 +2434,7 @@ class MeService : Service() {
 
     private fun requestTrackChange(action: String) {
         // 任何来源（按钮/媒体控件）的停止，只要已经处于停止态且小智开启，就用唤醒小智代替stop
-        if (action == "stop" && isStop && MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)) {
+        if (action == "stop" && isStop && MeSettings.xiaozhiEnabled) {
             print2LogView("停止状态下 唤醒小智")
             XiaozhiAssistant.start()
             return
@@ -2539,9 +2543,21 @@ class MeService : Service() {
      * 有长按检测，UI按钮不能用这个
      * @param keyCode 按键码
      * @param isDown true=按下, false=抬起
+     * @param repeatCount 长按重复次数，绑定键按住不重复触发
      */
-    fun keyHandle(keyCode: Int, isDown: Boolean): Boolean {
-        if (cameraHttpServer?.handleSensorKeyEvent(keyCode, isDown) == true) {
+    fun keyHandle(keyCode: Int, isDown: Boolean, repeatCount: Int = 0): Boolean {
+        // 抓键弹窗开着时只让弹窗收键，别把已经绑定的动作又执行一遍
+        if (KeyBindings.capturing) {
+            return false
+        }
+        // 按键绑定优先：命中的键直接执行绑定动作，不再走下面的硬编码逻辑
+        val boundAction = KeyBindings.actionOf(keyCode)
+        if (boundAction != null && boundAction != KeyBindings.ACTION_MULTI_CLICK) {
+            if (!isDown) return true
+            if (repeatCount > 0) return true
+            return performBoundAction(boundAction)
+        }
+        if (boundAction == null && cameraHttpServer?.handleSensorKeyEvent(keyCode, isDown) == true) {
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
@@ -2566,8 +2582,8 @@ class MeService : Service() {
             if (Build.MODEL == "S14G") 0 else KeyEvent.KEYCODE_FOCUS,
             // 国美云
             KeyEvent.KEYCODE_F11
-        ) || (keyCode == KeyEvent.KEYCODE_POWER &&
-                MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN))
+        ) || KeyBindings.isMultiClickKey(keyCode) || (keyCode == KeyEvent.KEYCODE_POWER &&
+                MeSettings.noScreenEnabled)
         val isVolKey = keyCode in setOf(
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN
         )
@@ -2752,7 +2768,7 @@ class MeService : Service() {
      * 只有多击键和播放控制键会进这个方法
      */
     private fun handleMediaPlayKey(keyCode: Int, isDown: Boolean): Boolean {
-        val xiaozhiEnabled = MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
+        val xiaozhiEnabled = MeSettings.xiaozhiEnabled
         if (isDown) {
             if (mediaPlayKeyCode == keyCode) return true
             if (xiaozhiEnabled &&
@@ -2812,7 +2828,7 @@ class MeService : Service() {
      * 小智没启用时原样走 [keyHandle]，行为和以前完全一致。
      */
     fun keyHandleBluetoothToggle(keyCode: Int, isDown: Boolean): Boolean {
-        if (!MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)) {
+        if (!MeSettings.xiaozhiEnabled) {
             // 小智没开：保持原来的处理，PLAY 走长按/单击，PAUSE 按下即响应
             return if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) {
                 handleMediaPlayKey(keyCode, isDown)
@@ -2873,6 +2889,34 @@ class MeService : Service() {
         mediaTrackSeekRunnable = null
         mediaTrackKeyCode = 0
         mediaTrackLongPressTriggered = false
+    }
+
+    /**
+     * 执行按键绑定里的动作
+     * 多击键不是立即动作，走 [keyHandle] 里的多击流程，不会进这里
+     */
+    private fun performBoundAction(actionId: String): Boolean {
+        when (actionId) {
+            KeyBindings.ACTION_AI_WAKE -> {
+                print2LogView("按键绑定 唤醒小智")
+                XiaozhiAssistant.start(chime = true)
+            }
+            KeyBindings.ACTION_STOP -> {
+                ClockActivity.me?.showMsg("停止")
+                print2LogView("按键绑定 停止")
+                requestTrackChange("stop")
+            }
+            KeyBindings.ACTION_PLAY_PAUSE ->
+                return keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            KeyBindings.ACTION_VOLUME_UP -> adjustVolume(2147483647)
+            KeyBindings.ACTION_VOLUME_DOWN -> adjustVolume(2147483646)
+            KeyBindings.ACTION_PREVIOUS ->
+                return keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            KeyBindings.ACTION_NEXT ->
+                return keyHandleAction(2147483645)
+            else -> return false
+        }
+        return true
     }
 
     /**
@@ -2980,10 +3024,9 @@ class MeService : Service() {
         when (count) {
             1 -> {
                 // 无屏设备的电源键基本只能按一下：开小智就是唤醒，没开就一键
-                val noScreenPower = keyCode == KeyEvent.KEYCODE_POWER &&
-                        MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)
+                val noScreenPower = keyCode == KeyEvent.KEYCODE_POWER && MeSettings.noScreenEnabled
                 when {
-                    noScreenPower && MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI) -> {
+                    noScreenPower && MeSettings.xiaozhiEnabled -> {
                         print2LogView("电源键 唤醒小智")
                         XiaozhiAssistant.start(chime = true)
                     }
@@ -3022,7 +3065,7 @@ class MeService : Service() {
             }
             4 -> {
                 // 只有播放键/确认键能用的设备靠这个唤醒；未启用小智时保持原来的无动作
-                if (MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)) {
+                if (MeSettings.xiaozhiEnabled) {
                     print2LogView("四击 唤醒小智")
                     XiaozhiAssistant.start(chime = true)
                 }

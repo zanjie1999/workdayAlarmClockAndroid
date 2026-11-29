@@ -77,7 +77,7 @@ class MeAccessibilityService : AccessibilityService() {
             return false
         }
 
-        return MeService.me?.keyHandle(event.keyCode, event.action == KeyEvent.ACTION_DOWN) == true
+        return MeService.me?.keyHandle(event.keyCode, event.action == KeyEvent.ACTION_DOWN, event.repeatCount) == true
     }
 
     override fun onServiceConnected() {

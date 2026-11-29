@@ -21,10 +21,10 @@ class MeMediaButtonReceiver : BroadcastReceiver() {
                 val keyEvent =intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT) as? KeyEvent ?: return
                 when (keyEvent.action) {
                     KeyEvent.ACTION_DOWN -> {
-                        MeService.me?.keyHandle(keyEvent.keyCode, true)
+                        MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount)
                     }
                     KeyEvent.ACTION_UP -> {
-                        MeService.me?.keyHandle(keyEvent.keyCode, false)
+                        MeService.me?.keyHandle(keyEvent.keyCode, false, keyEvent.repeatCount)
                         Log.d("logView MediaButton", "code: $keyEvent.keyCode")
                     }
                 }

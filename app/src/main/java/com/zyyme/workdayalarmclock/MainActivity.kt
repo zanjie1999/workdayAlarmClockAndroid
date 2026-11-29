@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
         private const val TOGGLE_COMPUTER_SPEAKER = 15
         private const val MENU_CHECK_UPDATE = 16
         private const val CONFIG_XIAOZHI = 17
+        private const val CONFIG_KEY_BINDING = 18
         private const val MENU_SETTING_START = 100
         private const val REQUEST_MEDIA_SERVER_PERMISSIONS = 102
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
@@ -190,6 +191,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         me = this
         UnsafeHttps.install()
+        MeSettings.ensureFlagsLoaded(this)
         useClockMode = MeSettings.isEnabled(this, MeSettings.KEY_CLOCK) &&
                 !MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)
 
@@ -386,11 +388,12 @@ class MainActivity : AppCompatActivity() {
         popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 3, "打开小屏时钟模式")
         popupMenu.menu.add(Menu.NONE, OPEN_DESK, 4, "打开大屏时钟模式")
         popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 5, "打开应用列表")
-        popupMenu.menu.add(Menu.NONE, TOGGLE_HOME_LAUNCHER, 6, "作为桌面").apply {
+        popupMenu.menu.add(Menu.NONE, CONFIG_KEY_BINDING, 6, "按键绑定")
+        popupMenu.menu.add(Menu.NONE, TOGGLE_HOME_LAUNCHER, 7, "作为桌面").apply {
             isCheckable = true
         }
         settingsMenuItems.forEachIndexed { index, item ->
-            popupMenu.menu.add(Menu.NONE, MENU_SETTING_START + index, index + 7, item.label).apply {
+            popupMenu.menu.add(Menu.NONE, MENU_SETTING_START + index, index + 8, item.label).apply {
                 isCheckable = true
             }
         }
@@ -431,6 +434,9 @@ class MainActivity : AppCompatActivity() {
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == OPEN_APPLIST) {
                 startActivity(Intent(this, AppListActivity::class.java))
+                return@setOnMenuItemClickListener true
+            } else if (menuItem.itemId == CONFIG_KEY_BINDING) {
+                showKeyBindingDialog()
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == TOGGLE_HOME_LAUNCHER) {
                 toggleHomeLauncher(menuItem.isChecked)
@@ -1121,6 +1127,117 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * 按键绑定：每个功能最多绑一个键，改动先放草稿，点保存才写盘
+     */
+    private fun showKeyBindingDialog() {
+        KeyBindings.ensureLoaded(this)
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val draft = LinkedHashMap(KeyBindings.snapshot())
+        val valueViews = LinkedHashMap<String, TextView>()
+
+        fun refreshValue(actionId: String) {
+            val keyCode = draft[actionId]
+            val text = if (keyCode == null) "未绑定" else KeyBindings.keyName(keyCode)
+            valueViews[actionId]?.let { it.text = text }
+        }
+
+        fun startCapture(action: KeyBindings.Action) {
+            var captured = false
+            val captureDialog = AlertDialog.Builder(this)
+                .setTitle("绑定「${action.label}」")
+                .setMessage("请按下要绑定的按键\n返回键取消；电源键系统不派发给应用，绑不了")
+                .setNegativeButton("取消", null)
+                .create()
+            captureDialog.setOnShowListener { KeyBindings.capturing = true }
+            captureDialog.setOnDismissListener { KeyBindings.capturing = false }
+            captureDialog.setOnKeyListener { _, keyCode, event ->
+                if (captured) return@setOnKeyListener true
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+                    return@setOnKeyListener true
+                }
+                if (keyCode == KeyEvent.KEYCODE_BACK) {
+                    captureDialog.dismiss()
+                    return@setOnKeyListener true
+                }
+                captured = true
+                KeyBindings.bind(draft, action.id, keyCode)
+                // 这个键以前绑在别的功能上，那一行也得刷
+                KeyBindings.actions.forEach { refreshValue(it.id) }
+                captureDialog.dismiss()
+                true
+            }
+            captureDialog.show()
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        container.addView(TextView(this).apply {
+            text = "一个键只能绑一个功能"
+            textSize = 12f
+            setPadding(0, 0, 0, dp(4))
+        })
+
+        KeyBindings.actions.forEach { action ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            row.addView(TextView(this).apply {
+                text = action.label
+                textSize = 15f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val valueView = TextView(this).apply {
+                textSize = 13f
+                setPadding(dp(6), 0, dp(6), 0)
+            }
+            valueViews[action.id] = valueView
+            row.addView(valueView)
+            row.addView(Button(this).apply {
+                text = "绑定"
+                textSize = 12f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener { startCapture(action) }
+            })
+            row.addView(Button(this).apply {
+                text = "删除"
+                textSize = 12f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener {
+                    draft.remove(action.id)
+                    refreshValue(action.id)
+                }
+            })
+            container.addView(row)
+            refreshValue(action.id)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("按键绑定")
+            .setView(ScrollView(this).apply { addView(container) })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                KeyBindings.save(this, draft)
+                Toast.makeText(this, "按键绑定已保存", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showXiaozhiSettingsDialog() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
@@ -1582,7 +1699,7 @@ class MainActivity : AppCompatActivity() {
             }
             return super.dispatchKeyEvent(keyEvent)
         }
-        val xiaozhiEnabled = MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
+        val xiaozhiEnabled = MeSettings.xiaozhiEnabled
         // 方便按键机操作
         if (findViewById<EditText>(R.id.shellInput).text.toString() == "") {
             when (keyEvent?.action) {
@@ -1610,7 +1727,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         return true
                     }
-                    if (MeService.me?.keyHandle(keyEvent.keyCode, true) == true) {
+                    if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
                         return true
                     }
                 }
@@ -1646,7 +1763,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     } else if (keyEvent.keyCode == KeyEvent.KEYCODE_CALL) {
                         exitApp()
-                    } else if (MeService.me?.keyHandle(keyEvent.keyCode, false) == true) {
+                    } else if (MeService.me?.keyHandle(keyEvent.keyCode, false, keyEvent.repeatCount) == true) {
                         return true
                     }
                 }

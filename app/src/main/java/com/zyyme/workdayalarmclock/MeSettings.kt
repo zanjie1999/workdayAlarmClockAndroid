@@ -3,6 +3,7 @@ package com.zyyme.workdayalarmclock
 import android.content.Context
 import android.content.Intent
 import androidx.appcompat.app.AppCompatDelegate
+import org.json.JSONObject
 
 /**
  * 设置
@@ -28,6 +29,7 @@ object MeSettings {
     const val KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY = "notification_forward_screen_off_only"
     const val KEY_NOTIFICATION_FORWARD_BLACKLIST = "notification_forward_blacklist"
     const val KEY_TODO_URL = "todo_url"
+    const val KEY_KEY_BINDINGS = "key_bindings"
     const val KEY_CAMERA_SERVER = "camera_server"
     const val KEY_COMPUTER_SPEAKER = "computer_speaker"
     const val KEY_CAMERA_PASSWORD = "camera_password"
@@ -79,6 +81,35 @@ object MeSettings {
     private fun preferences(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // ---- 热路径开关缓存 ----
+    // 按键、手势每次都要判断这两个开关，启动时读一次放内存，
+    // 之后只读字段，不再每次按按键都走一遍 SharedPreferences 的锁
+
+    @Volatile
+    private var xiaozhiCache = false
+
+    @Volatile
+    private var noScreenCache = false
+
+    private var flagsLoaded = false
+
+    // 小智AI 总开关
+    val xiaozhiEnabled: Boolean
+        get() = xiaozhiCache
+
+    // 无屏设备模式
+    val noScreenEnabled: Boolean
+        get() = noScreenCache
+
+    @Synchronized
+    fun ensureFlagsLoaded(context: Context) {
+        if (flagsLoaded) return
+        val prefs = preferences(context.applicationContext)
+        xiaozhiCache = prefs.getBoolean(KEY_XIAOZHI, false)
+        noScreenCache = prefs.getBoolean(KEY_NO_SCREEN, false)
+        flagsLoaded = true
+    }
+
     fun isEnabled(context: Context, key: String, defaultValue: Boolean = false): Boolean {
         return preferences(context).getBoolean(key, defaultValue)
     }
@@ -95,6 +126,11 @@ object MeSettings {
             .edit()
             .putBoolean(key, enabled)
             .apply()
+        // 热路径开关同步到内存，按键时不再读设置
+        when (key) {
+            KEY_XIAOZHI -> xiaozhiCache = enabled
+            KEY_NO_SCREEN -> noScreenCache = enabled
+        }
     }
 
     fun getInt(context: Context, key: String, defaultValue: Int): Int {
@@ -180,6 +216,36 @@ object MeSettings {
             editor.remove(KEY_TODO_URL)
         } else {
             editor.putString(KEY_TODO_URL, cleanUrl)
+        }
+        editor.apply()
+    }
+
+    /** 按键绑定：功能 id -> keyCode，按键路径不查这里，只在启动和弹窗里读写 */
+    fun getKeyBindings(context: Context): Map<String, Int> {
+        val raw = preferences(context).getString(KEY_KEY_BINDINGS, null) ?: return emptyMap()
+        return try {
+            val json = JSONObject(raw)
+            val result = LinkedHashMap<String, Int>()
+            val names = json.keys()
+            while (names.hasNext()) {
+                val name = names.next()
+                val keyCode = json.optInt(name, 0)
+                if (keyCode > 0) result[name] = keyCode
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun setKeyBindings(context: Context, bindings: Map<String, Int>) {
+        val editor = preferences(context).edit()
+        if (bindings.isEmpty()) {
+            editor.remove(KEY_KEY_BINDINGS)
+        } else {
+            val json = JSONObject()
+            bindings.forEach { (actionId, keyCode) -> json.put(actionId, keyCode) }
+            editor.putString(KEY_KEY_BINDINGS, json.toString())
         }
         editor.apply()
     }
