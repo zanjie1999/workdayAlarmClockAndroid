@@ -27,6 +27,8 @@ adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.w
 #### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo)  
 
 #### 按键说明
+你可以在“按键绑定”功能中自由的绑定按键
+
 媒体按键：  
 在不播放时，按下停止键将唤醒小智（如果启用了），按上一首和播放按钮按钮将播放默认歌单  
 在播放或暂停时，如果没有上一首，按上一首将随机播放当前播放列表，如果有，则可以往回倒1首，只会保留1首的播放记录  
