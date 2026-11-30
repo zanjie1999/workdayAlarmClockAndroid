@@ -404,6 +404,10 @@ class MeService : Service() {
             acquireNextWakeLock(applicationContext)
             acquireNextWakeWifiLock(applicationContext)
         }
+        if (startAction == ACTION_PREWAKE) {
+            // 和 SCREENON 命令走同一套屏幕唤醒锁；只点亮屏幕，不启动任何 Activity。
+            mainHandler.post { wakeScreen() }
+        }
         if (me != null) {
             // 服务已经在跑，如果是定时器请求给个wake
             if (startAction == ACTION_WAKE) {
@@ -411,7 +415,7 @@ class MeService : Service() {
                 updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
                 toGo("wake")
             } else if (startAction == ACTION_PREWAKE) {
-                // 只保持前台，让系统和 Go 有 30 秒准备时间，不触发 timeJob
+                // 保持前台给 Wi-Fi 重连留时间，不触发 timeJob；不启动任何 Activity。
                 updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
                 print2LogView("预唤醒：等待 WiFi 重连")
             }
