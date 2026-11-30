@@ -158,11 +158,11 @@ class MeService : Service() {
         const val ACTION_PREWAKE = "com.zyyme.workdayalarmclock.ACTION_PREWAKE"
 
         /** 预唤醒提前量 */
-        private const val PRE_WAKE_LEAD_MS = 30_000L
-        /** 唤醒锁时长：预唤醒 30s + 原闹钟 + 起播余量 */
+        private const val PRE_WAKE_LEAD_MS = 60_000L
+        /** CPU 唤醒锁时长；预唤醒和正式唤醒会分别续期 */
         private const val NEXT_WAKE_LOCK_MS = 75_000L
         /** 预唤醒及正式唤醒后为网络重连保留 Wi-Fi 的时长 */
-        private const val NEXT_WAKE_WIFI_LOCK_MS = 60_000L
+        private const val NEXT_WAKE_WIFI_LOCK_MS = 75_000L
 
         const val ACTION_FORWARD = "com.zyyme.workdayalarmclock.ACTION_FORWARD"
 
@@ -399,7 +399,7 @@ class MeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startAction = intent?.action
         // 预唤醒和正式唤醒都先拿 CPU 锁与限时 Wi-Fi 锁：冷启动时服务实例还不存在，
-        // 预唤醒要撑过等待 WiFi 重连的 30 秒
+        // 预唤醒要撑过等待 WiFi 重连的 60 秒
         if (startAction == ACTION_WAKE || startAction == ACTION_PREWAKE) {
             acquireNextWakeLock(applicationContext)
             acquireNextWakeWifiLock(applicationContext)
@@ -702,7 +702,7 @@ class MeService : Service() {
     }
 
     /**
-     * 预唤醒专用：比闹钟提前 30 秒把服务拉起来，持有 CPU 锁和限时 Wi-Fi 锁，不发 wake。
+     * 预唤醒专用：比闹钟提前 60 秒把服务拉起来，持有 CPU 锁和限时 Wi-Fi 锁，不发 wake。
      * 必须用 setAlarmClock，系统才会退出 Doze 恢复 WiFi 扫描；用
      * setAndAllowWhileIdle 只是临时放行，Doze 里仍然不扫 WiFi。
      */
@@ -789,7 +789,7 @@ class MeService : Service() {
     }
 
     /**
-     * 在原闹钟前 30 秒排一个只唤醒、不发 wake 的闹钟。
+     * 在原闹钟前 60 秒排一个只唤醒、不发 wake 的闹钟。
      * 不延期原闹钟：WiFi 没连上也照常响，只是歌单可能走默认铃声。
      */
     private fun schedulePreWake(ms: Long, alarmManager: AlarmManager) {
@@ -798,7 +798,7 @@ class MeService : Service() {
         }
         val preTrigger = ms - PRE_WAKE_LEAD_MS
         if (preTrigger <= System.currentTimeMillis() + 1000L) {
-            print2LogView("距下次唤醒不足 30 秒，跳过预唤醒")
+            print2LogView("距下次唤醒不足 60 秒，跳过预唤醒")
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
