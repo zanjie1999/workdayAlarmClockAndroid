@@ -52,8 +52,9 @@ class MeMediaButtonReceiver : BroadcastReceiver() {
             }
             MeService.ACTION_WAKE -> {
                 val ctx = context ?: return
-                // 不管服务还在不在，先把 CPU 锁拿住，给启动服务留出时间
+                // 不管服务还在不在，先拿住 CPU 和 Wi-Fi，给启动服务及网络请求留出时间
                 MeService.acquireNextWakeLock(ctx)
+                MeService.acquireNextWakeWifiLock(ctx)
                 val service = MeService.me
                 if (service != null) {
                     service.toGo("wake")
@@ -66,6 +67,7 @@ class MeMediaButtonReceiver : BroadcastReceiver() {
             MeService.ACTION_PREWAKE -> {
                 val ctx = context ?: return
                 MeService.acquireNextWakeLock(ctx)
+                MeService.acquireNextWakeWifiLock(ctx)
                 if (MeService.me == null) {
                     startWakeService(ctx, MeService.ACTION_PREWAKE)
                 }

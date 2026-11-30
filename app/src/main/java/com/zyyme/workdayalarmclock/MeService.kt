@@ -89,6 +89,10 @@ class MeService : Service() {
          * 那时 MeService 实例还不存在，但锁必须马上拿到。
          */
         private var wakeLockNext: PowerManager.WakeLock? = null
+        private val nextWakeWifiLockGuard = Any()
+        private val nextWakeWifiHandler = Handler(Looper.getMainLooper())
+        private var nextWakeWifiLock: WifiManager.WifiLock? = null
+        private var nextWakeWifiRelease: Runnable? = null
 
         fun acquireNextWakeLock(context: Context) {
             val appContext = context.applicationContext
@@ -104,6 +108,44 @@ class MeService : Service() {
             wakeLockNext?.acquire(NEXT_WAKE_LOCK_MS)
         }
 
+        /**
+         * 预唤醒期间保持已经启用的 Wi-Fi 无线电工作，并在正式唤醒后延长一段时间，
+         * 给系统重连和 Go 发起网络请求留余量。WifiLock 不会打开用户关闭的 Wi-Fi。
+         */
+        fun acquireNextWakeWifiLock(context: Context) {
+            val appContext = context.applicationContext
+            synchronized(nextWakeWifiLockGuard) {
+                try {
+                    if (nextWakeWifiLock == null) {
+                        val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                        nextWakeWifiLock = wifiManager.createWifiLock(
+                            WifiManager.WIFI_MODE_FULL,
+                            "workDayAlarmClock:NextWakeWifi"
+                        ).apply {
+                            setReferenceCounted(false)
+                        }
+                    }
+                    if (nextWakeWifiLock?.isHeld != true) {
+                        nextWakeWifiLock?.acquire()
+                    }
+
+                    nextWakeWifiRelease?.let(nextWakeWifiHandler::removeCallbacks)
+                    val release = Runnable {
+                        synchronized(nextWakeWifiLockGuard) {
+                            if (nextWakeWifiLock?.isHeld == true) {
+                                nextWakeWifiLock?.release()
+                            }
+                            nextWakeWifiRelease = null
+                        }
+                    }
+                    nextWakeWifiRelease = release
+                    nextWakeWifiHandler.postDelayed(release, NEXT_WAKE_WIFI_LOCK_MS)
+                } catch (e: Exception) {
+                    Log.w("workdayAlarmClock", "下次唤醒 WiFi 锁获取失败", e)
+                }
+            }
+        }
+
         val logBuilder = StringBuilder()
 
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
@@ -112,13 +154,15 @@ class MeService : Service() {
         const val ACTION_STOP = "com.zyyme.workdayalarmclock.ACTION_STOP"
         const val ACTION_WAKE = "com.zyyme.workdayalarmclock.ACTION_WAKE"
 
-        /** 提前唤醒：只拉起服务和 CPU 锁，给 WiFi 自动重连留时间，不发 wake */
+        /** 提前唤醒：拉起服务并短暂保持 CPU、Wi-Fi 可用，给网络重连留时间，不发 wake */
         const val ACTION_PREWAKE = "com.zyyme.workdayalarmclock.ACTION_PREWAKE"
 
         /** 预唤醒提前量 */
         private const val PRE_WAKE_LEAD_MS = 30_000L
         /** 唤醒锁时长：预唤醒 30s + 原闹钟 + 起播余量 */
         private const val NEXT_WAKE_LOCK_MS = 75_000L
+        /** 预唤醒及正式唤醒后为网络重连保留 Wi-Fi 的时长 */
+        private const val NEXT_WAKE_WIFI_LOCK_MS = 60_000L
 
         const val ACTION_FORWARD = "com.zyyme.workdayalarmclock.ACTION_FORWARD"
 
@@ -354,10 +398,11 @@ class MeService : Service() {
     @SuppressLint("WrongConstant")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startAction = intent?.action
-        // 预唤醒和正式唤醒都先把 CPU 锁拿住：冷启动时服务实例还不存在，
+        // 预唤醒和正式唤醒都先拿 CPU 锁与限时 Wi-Fi 锁：冷启动时服务实例还不存在，
         // 预唤醒要撑过等待 WiFi 重连的 30 秒
         if (startAction == ACTION_WAKE || startAction == ACTION_PREWAKE) {
             acquireNextWakeLock(applicationContext)
+            acquireNextWakeWifiLock(applicationContext)
         }
         if (me != null) {
             // 服务已经在跑，如果是定时器请求给个wake
@@ -653,7 +698,7 @@ class MeService : Service() {
     }
 
     /**
-     * 预唤醒专用：比闹钟提前 30 秒把服务拉起来，只拿 CPU 锁，不发 wake。
+     * 预唤醒专用：比闹钟提前 30 秒把服务拉起来，持有 CPU 锁和限时 Wi-Fi 锁，不发 wake。
      * 必须用 setAlarmClock，系统才会退出 Doze 恢复 WiFi 扫描；用
      * setAndAllowWhileIdle 只是临时放行，Doze 里仍然不扫 WiFi。
      */
