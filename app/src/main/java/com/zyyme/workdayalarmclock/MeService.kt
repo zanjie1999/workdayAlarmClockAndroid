@@ -1715,6 +1715,9 @@ class MeService : Service() {
             } else if (s == "AI" || s.startsWith("AI ")) {
                 // Go 侧将来的唤醒入口
                 XiaozhiAssistant.onPipeCommand(if (s.length > 3) s.substring(3) else "")
+            } else if (s == "AISTOP") {
+                // Go 侧 /aistop 的停止入口
+                XiaozhiAssistant.stop("收到AISTOP")
             } else if (s == "Segmentation fault") {
                 print2LogView("出现系统错误，进行重启")
                 Thread {
