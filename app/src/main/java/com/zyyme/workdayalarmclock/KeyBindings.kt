@@ -42,9 +42,39 @@ object KeyBindings {
     @Volatile
     private var byKeyCode: Map<Int, String> = emptyMap()
 
-    /** 抓键弹窗开着的时候，按键只给弹窗用，不要顺手触发已经绑定的动作 */
+    /**
+     * 抓键弹窗开着的时候，按键只给弹窗用，不要顺手触发已经绑定的动作。
+     * 电源键、返回键这类到不了弹窗的键，由 [offerKeyToCapture] 从服务那边转进来。
+     */
     @Volatile
     var capturing = false
+        private set
+
+    @Volatile
+    private var captureListener: ((Int) -> Unit)? = null
+
+    /** 开始抓键，[listener] 只会被调用一次 */
+    fun beginCapture(listener: (Int) -> Unit) {
+        captureListener = listener
+        capturing = true
+    }
+
+    fun endCapture() {
+        capturing = false
+        captureListener = null
+    }
+
+    /**
+     * 抓键期间收到按键：交给弹窗并吞掉，避免顺手触发别的动作。
+     * 返回 true 表示这次按键已经被抓键流程吃掉了。
+     */
+    fun offerKeyToCapture(keyCode: Int): Boolean {
+        if (!capturing) return false
+        val listener = captureListener
+        captureListener = null
+        listener?.invoke(keyCode)
+        return true
+    }
 
     private var loaded = false
 

@@ -2593,7 +2593,10 @@ class MeService : Service() {
     fun keyHandle(keyCode: Int, isDown: Boolean, repeatCount: Int = 0): Boolean {
         // 抓键弹窗开着时只让弹窗收键，别把已经绑定的动作又执行一遍
         if (KeyBindings.capturing) {
-            return false
+            if (isDown && repeatCount == 0) {
+                KeyBindings.offerKeyToCapture(keyCode)
+            }
+            return true
         }
         // 按键绑定优先：命中的键直接执行绑定动作，不再走下面的硬编码逻辑
         val boundAction = KeyBindings.actionOf(keyCode)

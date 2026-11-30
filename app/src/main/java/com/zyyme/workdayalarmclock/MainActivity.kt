@@ -1146,30 +1146,33 @@ class MainActivity : AppCompatActivity() {
 
         fun startCapture(action: KeyBindings.Action) {
             var captured = false
-            val captureDialog = AlertDialog.Builder(this)
-                .setTitle("绑定「${action.label}」")
-                .setMessage("请按下要绑定的按键\n返回键取消；电源键系统不派发给应用，绑不了")
-                .setNegativeButton("取消", null)
-                .create()
-            captureDialog.setOnShowListener { KeyBindings.capturing = true }
-            captureDialog.setOnDismissListener { KeyBindings.capturing = false }
-            captureDialog.setOnKeyListener { _, keyCode, event ->
-                if (captured) return@setOnKeyListener true
-                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
-                    return@setOnKeyListener true
-                }
-                if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    captureDialog.dismiss()
-                    return@setOnKeyListener true
-                }
+            var captureDialog: AlertDialog? = null
+
+            fun finish(keyCode: Int) {
+                if (captured) return
                 captured = true
                 KeyBindings.bind(draft, action.id, keyCode)
                 // 这个键以前绑在别的功能上，那一行也得刷
                 KeyBindings.actions.forEach { refreshValue(it.id) }
-                captureDialog.dismiss()
+                captureDialog?.dismiss()
+            }
+
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("绑定「${action.label}」")
+                .setMessage("请按下要绑定的按键")
+                .setNegativeButton("取消", null)
+                .create()
+            captureDialog = dialog
+            dialog.setOnShowListener { KeyBindings.beginCapture { finish(it) } }
+            dialog.setOnDismissListener { KeyBindings.endCapture() }
+            dialog.setOnKeyListener { _, keyCode, event ->
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+                    return@setOnKeyListener true
+                }
+                finish(keyCode)
                 true
             }
-            captureDialog.show()
+            dialog.show()
         }
 
         val container = LinearLayout(this).apply {
