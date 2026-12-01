@@ -196,26 +196,24 @@ http://设备IP:8880/abc/brightness
 <img width="430" height="206" src="https://github.com/user-attachments/assets/e5f55a3a-3f34-4804-bb00-512225d70d67" />
 
 适合在小屏幕触摸屏设备上使用，比如说智能手表，大屏设备也可以用，有自适应  
+圆形屏幕拥有环形的进度条  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/5ad8cfaa-3ea5-47ed-a02c-1c3f384e6a9b" />
 
-<img width="250" src="https://github.com/user-attachments/assets/2433a859-558c-4963-b88e-dbd601c4e176" />
+短按显示时间（如果开启了吧唧模式）
+短按显示播放控件  
+双击唤醒小智（如果开启了）  
+长按熄屏（如果给了设备管理员权限）  
+上划显示菜单
 
-点击时间可以开关保持亮屏的功能  
-点击日期可以切换亮色和暗色模式  
-长按时间可以停止播放  
-长按日期可以锁屏  
-当全屏时，上下左右滑动单击将控制播放
-全屏收起状态下长按方向键确认键或回车键，可以恢复到收起前的控制界面  
-支持作为双击电源键打开的相机，双击后启动时钟模式
-长按音量键可以上下一首
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/a3f69300-36c5-4261-a315-b4e761aa439b" />
 
-收起（全屏）后（竖屏）：  
-<img width="250" alt="image" src="https://github.com/user-attachments/assets/7d99bc16-155e-4743-a34e-c06b3e62604e" />
+在小尺寸屏幕上控件会铺满屏幕：  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/3ef627bc-c870-4f0e-bacc-b5c7dd8cff04" />
 
-手表实机（也支持这种底部被切掉一块的屏幕）：  
-并且拥有环形的进度条  
-<img width="902" height="1105" alt="image" src="https://github.com/user-attachments/assets/149a5c37-e329-4cc1-adc0-51aef222fa3d" />
+在稍大屏的幕上会居中显示：  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/e7bd4131-0524-4035-9042-31ae83e0ddd7" />
 
-v36.3开始会跟随大屏时钟模式的壁纸设置，在收起时显示壁纸
+开启吧唧模式后会只显示图片，可以设置多张图片，在菜单中切换，每小时自动切换，支持图片和视频（同 大屏时钟模式）
 
 ### 大屏时钟模式
 在右上角菜单中勾选 使用大屏时钟 即可开启，再点击顶部空白区域即可进入，勾选 时钟模式 可以默认启动到时钟模式  
