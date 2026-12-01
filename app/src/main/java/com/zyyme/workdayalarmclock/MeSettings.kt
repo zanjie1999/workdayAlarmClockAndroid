@@ -23,6 +23,8 @@ object MeSettings {
     const val KEY_LANDSCAPE = "landscape"
     const val KEY_VERTICAL = "vertical"
     const val KEY_ROUND = "round"
+    /** 吧唧模式：只显示壁纸，点一下才出时间/播放界面 */
+    const val KEY_BADGE_MODE = "badge_mode"
     const val KEY_AP = "ap"
     const val KEY_AUTO_BACK_CLOCK = "auto_back_clock"
     const val KEY_NOTIFICATION_FORWARD_URL = "notification_forward_url"

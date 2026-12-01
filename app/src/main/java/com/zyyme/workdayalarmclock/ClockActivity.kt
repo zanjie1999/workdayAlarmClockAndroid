@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -74,6 +75,11 @@ class ClockActivity : AppCompatActivity() {
 
         /** 播放器遮罩无操作自动收起 */
         private const val OVERLAY_AUTO_HIDE_MILLIS = 5_000L
+
+        /** 吧唧模式：0 只剩壁纸，1 时间，2 播放器 */
+        private const val BADGE_STATE_WALLPAPER = 0
+        private const val BADGE_STATE_CLOCK = 1
+        private const val BADGE_STATE_PLAYER = 2
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -122,7 +128,12 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var playerPanel: LinearLayout
     private lateinit var tvSongName: TextView
     private lateinit var playButton: ImageView
-    private val overlayAutoHideRunnable = Runnable { hidePlayerOverlay() }
+    /** 时间层和播放器共用这一个计时器，超时一起收 */
+    private val overlayAutoHideRunnable = Runnable { hideTransientUi() }
+
+    // 吧唧模式
+    private var badgeMode = false
+    private var badgeState = BADGE_STATE_CLOCK
 
     // 上滑抽屉
     private lateinit var menuDrawer: LinearLayout
@@ -290,6 +301,8 @@ class ClockActivity : AppCompatActivity() {
         val tvDate = findViewById<TextView>(R.id.tv_date)
         val circularMusicProgress = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+        badgeMode = MeSettings.isEnabled(this, MeSettings.KEY_BADGE_MODE)
+        badgeState = if (badgeMode) BADGE_STATE_WALLPAPER else BADGE_STATE_CLOCK
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
 
         // 播放器遮罩、上滑抽屉、整屏手势
@@ -298,6 +311,10 @@ class ClockActivity : AppCompatActivity() {
         setupClockGestures()
         // 亮/暗色按存下来的设置自己上色，跟主题的夜间模式解耦
         applyClockThemeColors()
+        // 抽屉里的"保持亮屏"开关，进来先按设置生效
+        if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) {
+            applyKeepScreenOn(true)
+        }
 
         val musicSeekBar = findViewById<SeekBar>(R.id.sb_music_progress)
         val tvMusicPosition = findViewById<TextView>(R.id.tv_music_position)
@@ -546,21 +563,12 @@ class ClockActivity : AppCompatActivity() {
         lyricsBarHeight = (realHeightPixels * 0.25).toInt()
         isRoundScreen = isRound
 
-        if (isVerticalLayout) {
-            // 竖屏秒换行
-            if (!MeSettings.isEnabled(this, MeSettings.KEY_TSS)) {
-                if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) {
-                    sdfHmsmde = SimpleDateFormat("H:mm\nss.M月d日 E")
-                } else {
-                    sdfHmsmde = SimpleDateFormat("h:mm\nss.M月d日 E")
-                }
-            }
-            tvTime.maxLines = 2
-        }
         if (isRound) {
             // 用竖屏布局，让tvDate元素换行
             isVerticalLayout = true
         }
+        // 竖屏/圆屏的秒要换到第二行，按当前设置重算一次时间格式
+        applyClockTimeFormat()
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
         // 顶部条是否显示取决于这首歌有没有歌词/天气预警，可能和上面按方向算出来的不一样
         applyClockTopBarLayout()
@@ -570,6 +578,8 @@ class ClockActivity : AppCompatActivity() {
         contentHeight = rootLayout.height
         applyPlayerPanelLayout()
         applyDrawerLayout()
+        // 吧唧模式在"只剩壁纸"那一档时不显示时间层
+        setBadgeClockVisible(!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
     }
 
     /** 播放器面板：屏幕小到几乎占满时直接铺满不留边距，圆屏也是铺满 */
@@ -615,20 +625,31 @@ class ClockActivity : AppCompatActivity() {
         }
     }
 
-    /** 抽屉：6 行按屏幕高度均分，屏幕不够高时按比例压扁 */
+    /** 抽屉：行高固定 48dp，整体放不下就滚动 */
     private fun applyDrawerLayout() {
         if (!::menuDrawer.isInitialized || contentHeight <= 0) return
+        val rows = drawerRows
+        if (rows.isEmpty()) return
         val density = resources.displayMetrics.density
-        val rowHeight = ((contentHeight * 0.78f) / 6).toInt()
-            .coerceAtMost((56 * density).toInt())
-            .coerceAtLeast((32 * density).toInt())
-        drawerRows.forEach { row ->
-            val lp = row.layoutParams
-            if (lp.height != rowHeight) {
-                lp.height = rowHeight
-                row.layoutParams = lp
-            }
+        // 行高是 XML 里写死的 48dp，这里只算滚动区能不能全放下（隐藏的行不占位）
+        val visibleCount = rows.count { it.visibility == View.VISIBLE }
+        val contentNeeded = visibleCount * (48 * density).toInt()
+        val maxHeight = (contentHeight * 0.82f).toInt()
+        val scroll = findViewById<ScrollView>(R.id.drawer_scroll)
+        val lp = scroll.layoutParams
+        val targetHeight = minOf(contentNeeded, maxHeight)
+        if (lp.height != targetHeight) {
+            lp.height = targetHeight
+            scroll.layoutParams = lp
         }
+    }
+
+    /** "下一张壁纸"和 desk 一样，只有轮换目录里不止一张时才出现 */
+    private fun updateNextWallpaperRow() {
+        val visible = listAutoWallpaperFiles().size > 1
+        val row = findViewById<View>(R.id.row_next_wallpaper)
+        val target = if (visible) View.VISIBLE else View.GONE
+        if (row.visibility != target) row.visibility = target
     }
 
     private val drawerRows: List<View>
@@ -638,7 +659,12 @@ class ClockActivity : AppCompatActivity() {
             findViewById(R.id.row_rotation),
             findViewById(R.id.row_dark),
             findViewById(R.id.row_lyrics),
-            findViewById(R.id.row_wallpaper)
+            findViewById(R.id.row_no_seconds),
+            findViewById(R.id.row_24h),
+            findViewById(R.id.row_keep_screen),
+            findViewById(R.id.row_badge),
+            findViewById(R.id.row_wallpaper),
+            findViewById(R.id.row_next_wallpaper)
         )
 
     // ---------------- 播放器遮罩 ----------------
@@ -650,10 +676,10 @@ class ClockActivity : AppCompatActivity() {
         playerPanel.isClickable = true
         tvSongName = findViewById(R.id.tv_song_name)
         playButton = findViewById(R.id.btn_play)
-        playerOverlay.setOnClickListener { hidePlayerOverlay() }
-        findViewById<View>(R.id.overlay_scrim).setOnClickListener { hidePlayerOverlay() }
+        playerOverlay.setOnClickListener { hideTransientUi() }
+        findViewById<View>(R.id.overlay_scrim).setOnClickListener { hideTransientUi() }
         // 顶部歌名那一条也算"点空白"，点了就收起
-        tvSongName.setOnClickListener { hidePlayerOverlay() }
+        tvSongName.setOnClickListener { hideTransientUi() }
         bindPlayerButton(R.id.btn_prev, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
         bindPlayerButton(R.id.btn_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         bindPlayerButton(R.id.btn_next, 2147483645)
@@ -673,6 +699,11 @@ class ClockActivity : AppCompatActivity() {
         if (!::playerOverlay.isInitialized) return
         closeClockDrawer()
         updatePlayerOverlay()
+        if (badgeMode) {
+            badgeState = BADGE_STATE_PLAYER
+            // 播放器底下留着时间，收起来时一起淡掉
+            setBadgeClockVisible(true)
+        }
         playerOverlay.animate().cancel()
         if (playerOverlay.visibility != View.VISIBLE) {
             playerOverlay.visibility = View.VISIBLE
@@ -680,6 +711,40 @@ class ClockActivity : AppCompatActivity() {
         }
         playerOverlay.animate().alpha(1f).setDuration(160).start()
         scheduleOverlayAutoHide()
+    }
+
+    /** 时间层/播放器一起收掉；吧唧模式下收完只剩壁纸 */
+    private fun hideTransientUi() {
+        if (badgeMode) badgeState = BADGE_STATE_WALLPAPER
+        hidePlayerOverlay()
+        if (badgeMode) setBadgeClockVisible(false)
+    }
+
+    private fun setBadgeClockVisible(visible: Boolean) {
+        val root = findViewById<View>(R.id.root_layout)
+        val target = if (visible) View.VISIBLE else View.GONE
+        if (root.visibility != target) root.visibility = target
+        // 圆屏那圈环形进度也算时间层的一部分，收起来时一起藏
+        val progress = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
+        val progressTarget = if (visible && isRoundScreen) View.VISIBLE else View.GONE
+        if (progress.visibility != progressTarget) progress.visibility = progressTarget
+    }
+
+    /** 整屏单击：普通模式直接出播放器，吧唧模式按 壁纸→时间→播放器 轮 */
+    private fun onClockTapped() {
+        if (!badgeMode) {
+            showPlayerOverlay()
+            return
+        }
+        when (badgeState) {
+            BADGE_STATE_WALLPAPER -> {
+                badgeState = BADGE_STATE_CLOCK
+                setBadgeClockVisible(true)
+                scheduleOverlayAutoHide()
+            }
+            BADGE_STATE_CLOCK -> showPlayerOverlay()
+            else -> hideTransientUi()
+        }
     }
 
     private fun hidePlayerOverlay() {
@@ -697,7 +762,9 @@ class ClockActivity : AppCompatActivity() {
     private fun scheduleOverlayAutoHide() {
         if (!::playerOverlay.isInitialized) return
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
-        if (playerOverlay.visibility == View.VISIBLE && !drawerOpen) {
+        val overlayVisible = playerOverlay.visibility == View.VISIBLE
+        val badgeShowing = badgeMode && badgeState != BADGE_STATE_WALLPAPER
+        if ((overlayVisible || badgeShowing) && !drawerOpen) {
             timeHandler.postDelayed(overlayAutoHideRunnable, OVERLAY_AUTO_HIDE_MILLIS)
         }
     }
@@ -727,16 +794,30 @@ class ClockActivity : AppCompatActivity() {
         findViewById<View>(R.id.row_rotation).setOnClickListener { rotateScreen() }
         findViewById<View>(R.id.row_dark).setOnClickListener { toggleDarkMode() }
         findViewById<View>(R.id.row_lyrics).setOnClickListener { toggleLyrics() }
+        findViewById<View>(R.id.row_no_seconds).setOnClickListener { toggleShowSeconds() }
+        findViewById<View>(R.id.row_24h).setOnClickListener { toggle24Hour() }
+        findViewById<View>(R.id.row_keep_screen).setOnClickListener { toggleKeepScreenOn() }
+        findViewById<View>(R.id.row_badge).setOnClickListener { toggleBadgeMode() }
         findViewById<View>(R.id.row_wallpaper).setOnClickListener {
             closeClockDrawer()
             chooseWallpaper()
         }
+        findViewById<View>(R.id.row_next_wallpaper).setOnClickListener { advanceAutoWallpaper() }
     }
 
     private fun openClockDrawer() {
         if (!::menuDrawer.isInitialized || drawerOpen) return
+        timeHandler.removeCallbacks(overlayAutoHideRunnable)
         hidePlayerOverlay()
+        if (badgeMode) {
+            // 抽屉开在壁纸上，关掉之后回到只显示壁纸
+            badgeState = BADGE_STATE_WALLPAPER
+            setBadgeClockVisible(false)
+        }
         updateDrawerValues()
+        // 壁纸目录可能刚变过，行数和高度都要重算
+        updateNextWallpaperRow()
+        applyDrawerLayout()
         drawerOpen = true
         drawerScrim.visibility = View.VISIBLE
         drawerScrim.alpha = 0f
@@ -766,6 +847,13 @@ class ClockActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tv_dark_value).text = if (isDarkModeOn()) "开" else "关"
         findViewById<TextView>(R.id.tv_lyrics_value).text =
             if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"
+        findViewById<TextView>(R.id.tv_no_seconds_value).text =
+            if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) "开" else "关"
+        findViewById<TextView>(R.id.tv_24h_value).text =
+            if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "开" else "关"
+        findViewById<TextView>(R.id.tv_keep_screen_value).text =
+            if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) "开" else "关"
+        findViewById<TextView>(R.id.tv_badge_value).text = if (badgeMode) "开" else "关"
     }
 
     /** 暗色模式开 = 时钟亮色主题关（和 main 菜单里那个开关同一套变量） */
@@ -798,6 +886,67 @@ class ClockActivity : AppCompatActivity() {
         updateDrawerValues()
     }
 
+    private fun toggleShowSeconds() {
+        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
+        MeSettings.setEnabled(this, MeSettings.KEY_TSS, enabled)
+        applyClockTimeFormat()
+        updateDrawerValues()
+    }
+
+    private fun toggle24Hour() {
+        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_T24)
+        MeSettings.setEnabled(this, MeSettings.KEY_T24, enabled)
+        applyClockTimeFormat()
+        updateDrawerValues()
+    }
+
+    /** 按"不显示秒/24小时制"和当前是否竖屏重算时间格式，改完立刻生效 */
+    private fun applyClockTimeFormat() {
+        val flag24 = MeSettings.isEnabled(this, MeSettings.KEY_T24)
+        val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
+        val hour = if (flag24) "H:mm" else "h:mm"
+        sdfHmsmde = if (isVerticalLayout && showSeconds) {
+            // 竖屏/圆屏把秒换到第二行
+            SimpleDateFormat("$hour\nss.M月d日 E")
+        } else {
+            SimpleDateFormat(if (showSeconds) "$hour:ss.M月d日 E" else "$hour.M月d日 E")
+        }
+        findViewById<TextView>(R.id.tv_time).maxLines = if (isVerticalLayout) 2 else 1
+    }
+
+    /** 保持亮屏，设置项和 DeskActivity 共用同一个 key */
+    private fun toggleKeepScreenOn() {
+        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)
+        MeSettings.setEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON, enabled)
+        applyKeepScreenOn(enabled)
+        updateDrawerValues()
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        isKeepScreenOn = enabled
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    /** 吧唧模式：默认只显示壁纸，点一下出时间，再点一下出播放器 */
+    private fun toggleBadgeMode() {
+        badgeMode = !badgeMode
+        MeSettings.setEnabled(this, MeSettings.KEY_BADGE_MODE, badgeMode)
+        timeHandler.removeCallbacks(overlayAutoHideRunnable)
+        if (badgeMode) {
+            badgeState = BADGE_STATE_WALLPAPER
+            hidePlayerOverlay()
+            setBadgeClockVisible(false)
+        } else {
+            badgeState = BADGE_STATE_CLOCK
+            setBadgeClockVisible(true)
+        }
+        updateDrawerValues()
+    }
+
     private fun rotateScreen() {
         requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && !screenReverseFlag) {
             screenReverseFlag = true
@@ -825,13 +974,13 @@ class ClockActivity : AppCompatActivity() {
                 // 小智启用时把单击延后到"确认不是双击"再执行，给双击唤醒让路；
                 // 未启用时保持原来的零延迟
                 if (MeSettings.xiaozhiEnabled) return false
-                showPlayerOverlay()
+                onClockTapped()
                 return true
             }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (!MeSettings.xiaozhiEnabled) return false
-                showPlayerOverlay()
+                onClockTapped()
                 return true
             }
 

@@ -602,6 +602,12 @@ class DeskActivity : AppCompatActivity() {
         if (hasNextWallpaper) {
             items += "下一张壁纸"
         }
+        val noSecondsItemIndex = items.size
+        items += "时钟不显示秒：${if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) "开" else "关"}"
+        val hour24ItemIndex = items.size
+        items += "时钟24小时制：${if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "开" else "关"}"
+        val lyricsItemIndex = items.size
+        items += "显示歌词：${if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"}"
         val playlistItemIndex = items.size
         items += "我的歌单"
         val returnItemIndex = items.size
@@ -628,6 +634,29 @@ class DeskActivity : AppCompatActivity() {
                     which == 5 -> showLyricsPositionDialog(lyricsPositionNames, lyricsPosition)
                     which in 6..9 -> showSlotContentDialog(which - 6, slotNames[which - 6], slotContentNames)
                     hasNextWallpaper && which == 10 -> advanceAutoWallpaper()
+                    which == noSecondsItemIndex -> {
+                        MeSettings.setEnabled(
+                            this,
+                            MeSettings.KEY_TSS,
+                            !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
+                        )
+                        configureClockFormat()
+                    }
+                    which == hour24ItemIndex -> {
+                        MeSettings.setEnabled(
+                            this,
+                            MeSettings.KEY_T24,
+                            !MeSettings.isEnabled(this, MeSettings.KEY_T24)
+                        )
+                        configureClockFormat()
+                    }
+                    which == lyricsItemIndex -> {
+                        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+                        MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, enabled)
+                        lyricsEnabled = enabled
+                        MeService.me?.syncLyricsSetting()
+                        ensureLyricsRefresh(MeService.me?.getPlaybackPosition())
+                    }
                     which == playlistItemIndex -> startActivity(Intent(this, WebActivity::class.java).apply {
                         putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html")
                     })
