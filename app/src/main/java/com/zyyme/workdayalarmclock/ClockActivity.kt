@@ -1,5 +1,6 @@
 package com.zyyme.workdayalarmclock
 
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -10,14 +11,18 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.support.v4.media.session.MediaSessionCompat
 import android.util.DisplayMetrics
 import android.util.Log
@@ -28,14 +33,14 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.FileProvider
 import androidx.core.widget.TextViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,6 +54,7 @@ import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +68,12 @@ class ClockActivity : AppCompatActivity() {
         var me: ClockActivity? = null
 
         private const val HOUR_MILLIS = 60L * 60L * 1000L
+
+        private const val REQUEST_PICK_WALLPAPER = 201
+        private const val REQUEST_CROP_WALLPAPER = 202
+
+        /** 播放器遮罩无操作自动收起 */
+        private const val OVERLAY_AUTO_HIDE_MILLIS = 5_000L
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -88,8 +100,8 @@ class ClockActivity : AppCompatActivity() {
         }
     }
 
-    var clockMode = false
-    private var enterClockModeAfterLayout = false
+    /** 新版小屏时钟不再有按钮态，进来就是全屏，这个标记恒为 true */
+    var clockMode = true
 
     private var returnPackage: String? = null
 
@@ -104,6 +116,24 @@ class ClockActivity : AppCompatActivity() {
     private var isRoundScreen = false
 
     private var isUserSeeking = false
+
+    // 播放器遮罩
+    private lateinit var playerOverlay: FrameLayout
+    private lateinit var playerPanel: LinearLayout
+    private lateinit var tvSongName: TextView
+    private lateinit var playButton: ImageView
+    private val overlayAutoHideRunnable = Runnable { hidePlayerOverlay() }
+
+    // 上滑抽屉
+    private lateinit var menuDrawer: LinearLayout
+    private lateinit var drawerScrim: View
+    private var drawerOpen = false
+    private var screenReverseFlag = false
+
+    private var contentWidth = 0
+    private var contentHeight = 0
+
+    private var pendingWallpaperUri: Uri? = null
 
     private lateinit var wallpaperView: ImageView
     private lateinit var wallpaperVideoView: CenterCropVideoSurfaceView
@@ -199,11 +229,6 @@ class ClockActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         MeSettings.ensureFlagsLoaded(this)
         returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
-        enterClockModeAfterLayout = (lastCustomNonConfigurationInstance as? Boolean)
-            ?: (
-            intent.getBooleanExtra("clockMode", false) ||
-                    intent.action == "android.media.action.STILL_IMAGE_CAMERA"
-            )
 
         // 启动Go服务 如果App以特殊方式启动
         if (MeService.me == null) {
@@ -267,56 +292,12 @@ class ClockActivity : AppCompatActivity() {
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
 
-        // 按钮控制
-//        findViewById<Button>(R.id.btn_back).setOnClickListener {
-//            Toast.makeText(this, "${this.getString(R.string.app_name)} 服务已停止", Toast.LENGTH_SHORT).show()
-//            onDestroy()
-//            MeService.me?.stopSelf()
-//        }
-        findViewById<Button>(R.id.btn_back).setOnClickListener {
-            if (!returnPackage.isNullOrBlank()) {
-                if (!HomeLauncherActivity.revealPreviousTask(this, returnPackage) &&
-                    !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
-                return@setOnClickListener
-            }
-            val intent: Intent = Intent(this, MainActivity::class.java)
-            // 清除任务栈并创建新任务
-            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            startActivity(intent)
-        }
-        findViewById<Button>(R.id.btn_app).setOnClickListener {
-            val intent = Intent(this, AppListActivity::class.java).apply {
-                putExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE, returnPackage)
-            }
-            startActivity(intent)
-        }
-        tvTop.setOnClickListener {
-            val intent = Intent(this, AppListActivity::class.java).apply {
-                putExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE, returnPackage)
-            }
-            startActivity(intent)
-        }
-        findViewById<Button>(R.id.btn_prev).setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-        }
-        findViewById<Button>(R.id.btn_play).setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        }
-        findViewById<Button>(R.id.btn_next).setOnClickListener {
-            MeService.me?.keyHandleAction(2147483645)
-        }
-        findViewById<Button>(R.id.btn_stop).setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
-        }
-        findViewById<Button>(R.id.btn_volm).setOnClickListener {
-            MeService.me?.keyHandleAction(2147483646)
-        }
-        findViewById<Button>(R.id.btn_volp).setOnClickListener {
-            MeService.me?.keyHandleAction(2147483647)
-        }
-        findViewById<Button>(R.id.btn_forward).setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-        }
+        // 播放器遮罩、上滑抽屉、整屏手势
+        setupPlayerOverlay()
+        setupClockDrawer()
+        setupClockGestures()
+        // 亮/暗色按存下来的设置自己上色，跟主题的夜间模式解耦
+        applyClockThemeColors()
 
         val musicSeekBar = findViewById<SeekBar>(R.id.sb_music_progress)
         val tvMusicPosition = findViewById<TextView>(R.id.tv_music_position)
@@ -330,11 +311,13 @@ class ClockActivity : AppCompatActivity() {
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 isUserSeeking = true
+                timeHandler.removeCallbacks(overlayAutoHideRunnable)
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 seekMusicTo(seekBar?.progress ?: 0)
                 isUserSeeking = false
+                scheduleOverlayAutoHide()
             }
         })
         musicSeekBar.setOnKeyListener { _, keyCode, event ->
@@ -351,147 +334,10 @@ class ClockActivity : AppCompatActivity() {
             }
         }
 
-        val tvGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-
-            /** 时间区单击：时钟模式播放/暂停，普通模式切保持亮屏 */
-            private fun performSingleTap() {
-                if (clockMode) {
-                    MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                } else {
-                    isKeepScreenOn = !isKeepScreenOn
-                    if (isKeepScreenOn) {
-                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        showMsg("保持亮屏 打开")
-                    } else {
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        showMsg("关闭 保持亮屏")
-                    }
-                }
-            }
-
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                // 小智启用时把单击延后到"确认不是双击"再执行，给双击唤醒让路；
-                // 未启用时保持原来的零延迟
-                if (MeSettings.xiaozhiEnabled) return false
-                performSingleTap()
-                return true
-            }
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (!MeSettings.xiaozhiEnabled) return false
-                performSingleTap()
-                return true
-            }
-
-            /** 双击时间区：唤醒小智（会话中则打断重听） */
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                val handled = XiaozhiAssistant.start()
-                if (handled) MeService.me?.print2LogView("双击时间区 唤醒小智")
-                return handled
-            }
-
-            override fun onLongPress(e: MotionEvent?) {
-                // 一键 让go决定是要放还是要停
-                showMsg("一键")
-                MeService.me?.toGo("1key")
-                true
-            }
-
-            override fun onFling(
-                e1: MotionEvent,
-                e2: MotionEvent,
-                velocityX: Float,
-                velocityY: Float
-            ): Boolean {
-                val diffX = e2.x - e1.x
-                val diffY = e2.y - e1.y
-                if (Math.abs(diffX) > Math.abs(diffY)) {
-                    // 水平
-                    if (Math.abs(diffX) > 100 && Math.abs(velocityX) > 100) {
-                        if (diffX > 0) {
-                            // 右
-                            MeService.me?.keyHandleAction(2147483645)
-                        } else {
-                            // 左
-                            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                        }
-                        return true
-                    }
-                } else {
-                    // 垂直
-                    if (Math.abs(diffY) > 100 && Math.abs(velocityY) > 100) {
-                        if (diffY > 0) {
-                            // 下
-                            MeService.me?.keyHandleAction(2147483646)
-                        } else {
-                            // 上
-                            MeService.me?.keyHandleAction(2147483647)
-                        }
-                        return true
-                    }
-                }
-                return false
-            }
-        })
-        tvTime.setOnTouchListener { _, event ->
-            // 始终消费，保证所有事件都喂给 GestureDetector（双击才判得出来）
-            tvGestureDetector.onTouchEvent(event)
-            true
-        }
-
-        tvDate.setOnClickListener {
-            if (clockMode) {
-                exitFullScreenClock()
-            } else {
-                // 切换暗色模式
-                if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) {
-                    AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-                } else {
-                    AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                }
-            }
-        }
-        tvDate.setOnLongClickListener {
-            val devicePolicyManager = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-            val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
-            if (devicePolicyManager.isAdminActive(adminComponentName)) {
-                try {
-                    devicePolicyManager.lockNow()
-                } catch (e: Exception) {
-                    showMsg("锁屏失败: ${e.message}")
-                }
-            }
-            true
-        }
-        findViewById<Button>(R.id.btn_minsize).setOnClickListener {
-            setFullScreenClock()
-        }
-        var screenReverseFlag = false
-        findViewById<Button>(R.id.btn_rotation).setOnClickListener {
-            requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && !screenReverseFlag) {
-                screenReverseFlag = true
-                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-            } else if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !screenReverseFlag) {
-                screenReverseFlag = true
-                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-            } else if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && screenReverseFlag) {
-                // 重载会自动 screenReverseFlag = false
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            } else {
-                // 重载会自动 screenReverseFlag = false
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-        }
         val rootLayout = findViewById<LinearLayout>(R.id.root_layout)
         rootLayout.post {
             // 延迟进行字体大小调整  初始化完后延时执行
-            if (enterClockModeAfterLayout) {
-                Log.d("intent", "收到clockMode")
-                // 直接进入全屏时钟模式
-                setFullScreenClock()
-                enterClockModeAfterLayout = false
-            }
+            setFullScreenClock()
             // 保持亮屏flag
             if (intent.getBooleanExtra("keepOn", false)) {
                 Log.d("intent", "收到keepOn")
@@ -518,6 +364,9 @@ class ClockActivity : AppCompatActivity() {
                 val duration = service?.getPlaybackDuration() ?: 0
                 updateMusicProgress(musicSeekBar, tvMusicPosition, tvMusicDuration, millis, duration)
                 circularMusicProgress.setProgress(millis, duration)
+                setTextIfChanged(tvSongName, service?.lastEcho.orEmpty())
+                val showPause = service?.shouldShowPauseIcon() == true
+                if (playButton.isSelected != showPause) playButton.isSelected = showPause
                 val lyric = if (showLyrics) service?.getCurrentLyric(millis) else null
                 if (clockMode) {
                     // 这首歌有歌词（或来了天气预警）时这条常驻占位，里面有没有字按下面的刷新逻辑
@@ -583,10 +432,6 @@ class ClockActivity : AppCompatActivity() {
         FramebufferFrameRenderer.requestLatestFrame()
     }
 
-    override fun onRetainCustomNonConfigurationInstance(): Any {
-        return clockMode || enterClockModeAfterLayout
-    }
-
     override fun onStop() {
         isActivityStarted = false
         releaseWallpaperPlayer()
@@ -616,42 +461,34 @@ class ClockActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        // 收起的时候按一下回到收起前状态
-        if (clockMode) {
-            exitFullScreenClock()
+        // 抽屉、播放器遮罩开着的时候，返回先收起来
+        if (drawerOpen) {
+            closeClockDrawer()
             return
         }
+        if (::playerOverlay.isInitialized && playerOverlay.visibility == View.VISIBLE) {
+            hidePlayerOverlay()
+            return
+        }
+        leaveClock()
+    }
 
+    /** 返回：有来源App就回来源，否则回main控制台 */
+    private fun leaveClock() {
         if (!returnPackage.isNullOrBlank()) {
             if (!HomeLauncherActivity.revealPreviousTask(this, returnPackage) &&
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
             return
         }
-
-        // 默认时钟模式的设备 返回退到main控制台
-        if (MeSettings.isEnabled(this, MeSettings.KEY_CLOCK)) {
-            val intent: Intent = Intent(this, MainActivity::class.java)
-            startActivity(intent)
-            finish()
-        } else {
-            super.onBackPressed()
-        }
-    }
-
-    private fun exitFullScreenClock() {
-        clockMode = false
-        enterClockModeAfterLayout = false
-        recreate()
+        val intent: Intent = Intent(this, MainActivity::class.java)
+        // 清除任务栈并创建新任务
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        startActivity(intent)
     }
 
     private fun setFullScreenClock() {
         clockMode = true
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
-        findViewById<LinearLayout>(R.id.btm_layout1).visibility = View.GONE
-        findViewById<LinearLayout>(R.id.btm_layout2).visibility = View.GONE
-        findViewById<LinearLayout>(R.id.btm_layout3).visibility = View.GONE
-        findViewById<LinearLayout>(R.id.btm_layout4).visibility = View.GONE
-        findViewById<LinearLayout>(R.id.music_progress_layout).visibility = View.GONE
         loadClockWallpaper()
         scheduleHourlyWallpaperUpdates()
 
@@ -727,6 +564,454 @@ class ClockActivity : AppCompatActivity() {
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
         // 顶部条是否显示取决于这首歌有没有歌词/天气预警，可能和上面按方向算出来的不一样
         applyClockTopBarLayout()
+
+        // 遮罩里的播放器和抽屉按实际屏幕大小算一遍
+        contentWidth = rootLayout.width
+        contentHeight = rootLayout.height
+        applyPlayerPanelLayout()
+        applyDrawerLayout()
+    }
+
+    /** 播放器面板：屏幕小到几乎占满时直接铺满不留边距，圆屏也是铺满 */
+    private fun applyPlayerPanelLayout() {
+        if (!::playerPanel.isInitialized || contentWidth <= 0 || contentHeight <= 0) return
+        val panelWidth: Int
+        val panelHeight: Int
+        if (isRoundScreen) {
+            panelWidth = contentWidth
+            panelHeight = contentHeight
+        } else {
+            val widthCandidate = (contentWidth * 0.88f).toInt()
+            val heightCandidate = minOf(
+                (contentHeight * 0.88f).toInt(),
+                (widthCandidate * 1.2f).toInt()
+            )
+            // 两个方向都贴着屏幕了，再留边距就没意义了，直接铺满
+            if (widthCandidate >= contentWidth * 0.85f && heightCandidate >= contentHeight * 0.85f) {
+                panelWidth = contentWidth
+                panelHeight = contentHeight
+            } else {
+                panelWidth = widthCandidate
+                panelHeight = heightCandidate
+            }
+        }
+        val lp = playerPanel.layoutParams
+        if (lp.width != panelWidth || lp.height != panelHeight) {
+            lp.width = panelWidth
+            lp.height = panelHeight
+            playerPanel.layoutParams = lp
+        }
+        // 圆屏四个角在屏幕外，上下多留一点，别让歌名和音量键被切掉
+        val horizontalPadding = (panelWidth * if (isRoundScreen) 0.06f else 0.07f).toInt()
+        val verticalPadding = (panelHeight * if (isRoundScreen) 0.10f else 0.03f).toInt()
+        if (playerPanel.paddingLeft != horizontalPadding || playerPanel.paddingTop != verticalPadding) {
+            playerPanel.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
+        }
+        // 圆屏顶部的歌名按时钟顶部条一样的宽度收窄，不然会被圆边切掉
+        val edgeWidth = if (isRoundScreen) (contentWidth / 7) + 10 else 0
+        val namePadding = (edgeWidth - horizontalPadding).coerceAtLeast(0)
+        if (tvSongName.paddingLeft != namePadding) {
+            tvSongName.setPadding(namePadding, tvSongName.paddingTop, namePadding, tvSongName.paddingBottom)
+        }
+    }
+
+    /** 抽屉：6 行按屏幕高度均分，屏幕不够高时按比例压扁 */
+    private fun applyDrawerLayout() {
+        if (!::menuDrawer.isInitialized || contentHeight <= 0) return
+        val density = resources.displayMetrics.density
+        val rowHeight = ((contentHeight * 0.78f) / 6).toInt()
+            .coerceAtMost((56 * density).toInt())
+            .coerceAtLeast((32 * density).toInt())
+        drawerRows.forEach { row ->
+            val lp = row.layoutParams
+            if (lp.height != rowHeight) {
+                lp.height = rowHeight
+                row.layoutParams = lp
+            }
+        }
+    }
+
+    private val drawerRows: List<View>
+        get() = listOf(
+            findViewById(R.id.row_return),
+            findViewById(R.id.row_applist),
+            findViewById(R.id.row_rotation),
+            findViewById(R.id.row_dark),
+            findViewById(R.id.row_lyrics),
+            findViewById(R.id.row_wallpaper)
+        )
+
+    // ---------------- 播放器遮罩 ----------------
+
+    private fun setupPlayerOverlay() {
+        playerOverlay = findViewById(R.id.player_overlay)
+        playerPanel = findViewById(R.id.player_panel)
+        // 面板本身吃掉点击，点面板外面才算"点空白"
+        playerPanel.isClickable = true
+        tvSongName = findViewById(R.id.tv_song_name)
+        playButton = findViewById(R.id.btn_play)
+        playerOverlay.setOnClickListener { hidePlayerOverlay() }
+        findViewById<View>(R.id.overlay_scrim).setOnClickListener { hidePlayerOverlay() }
+        // 顶部歌名那一条也算"点空白"，点了就收起
+        tvSongName.setOnClickListener { hidePlayerOverlay() }
+        bindPlayerButton(R.id.btn_prev, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        bindPlayerButton(R.id.btn_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        bindPlayerButton(R.id.btn_next, 2147483645)
+        bindPlayerButton(R.id.btn_stop, KeyEvent.KEYCODE_MEDIA_STOP)
+        bindPlayerButton(R.id.btn_volm, 2147483646)
+        bindPlayerButton(R.id.btn_volp, 2147483647)
+    }
+
+    private fun bindPlayerButton(id: Int, keyCode: Int) {
+        findViewById<View>(id).setOnClickListener {
+            MeService.me?.keyHandleAction(keyCode)
+            scheduleOverlayAutoHide()
+        }
+    }
+
+    private fun showPlayerOverlay() {
+        if (!::playerOverlay.isInitialized) return
+        closeClockDrawer()
+        updatePlayerOverlay()
+        playerOverlay.animate().cancel()
+        if (playerOverlay.visibility != View.VISIBLE) {
+            playerOverlay.visibility = View.VISIBLE
+            playerOverlay.alpha = 0f
+        }
+        playerOverlay.animate().alpha(1f).setDuration(160).start()
+        scheduleOverlayAutoHide()
+    }
+
+    private fun hidePlayerOverlay() {
+        if (!::playerOverlay.isInitialized) return
+        timeHandler.removeCallbacks(overlayAutoHideRunnable)
+        if (playerOverlay.visibility != View.VISIBLE) return
+        playerOverlay.animate().cancel()
+        playerOverlay.animate().alpha(0f).setDuration(160).withEndAction {
+            if (!isFinishing && playerOverlay.visibility == View.VISIBLE && playerOverlay.alpha == 0f) {
+                playerOverlay.visibility = View.GONE
+            }
+        }.start()
+    }
+
+    private fun scheduleOverlayAutoHide() {
+        if (!::playerOverlay.isInitialized) return
+        timeHandler.removeCallbacks(overlayAutoHideRunnable)
+        if (playerOverlay.visibility == View.VISIBLE && !drawerOpen) {
+            timeHandler.postDelayed(overlayAutoHideRunnable, OVERLAY_AUTO_HIDE_MILLIS)
+        }
+    }
+
+    private fun updatePlayerOverlay() {
+        val service = MeService.me
+        setTextIfChanged(tvSongName, service?.lastEcho.orEmpty())
+        playButton.isSelected = service?.shouldShowPauseIcon() == true
+    }
+
+    // ---------------- 上滑抽屉 ----------------
+
+    private fun setupClockDrawer() {
+        menuDrawer = findViewById(R.id.menu_drawer)
+        drawerScrim = findViewById(R.id.drawer_scrim)
+        drawerScrim.setOnClickListener { closeClockDrawer() }
+        findViewById<View>(R.id.row_return).setOnClickListener {
+            closeClockDrawer()
+            leaveClock()
+        }
+        findViewById<View>(R.id.row_applist).setOnClickListener {
+            closeClockDrawer()
+            startActivity(Intent(this, AppListActivity::class.java).apply {
+                putExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE, returnPackage)
+            })
+        }
+        findViewById<View>(R.id.row_rotation).setOnClickListener { rotateScreen() }
+        findViewById<View>(R.id.row_dark).setOnClickListener { toggleDarkMode() }
+        findViewById<View>(R.id.row_lyrics).setOnClickListener { toggleLyrics() }
+        findViewById<View>(R.id.row_wallpaper).setOnClickListener {
+            closeClockDrawer()
+            chooseWallpaper()
+        }
+    }
+
+    private fun openClockDrawer() {
+        if (!::menuDrawer.isInitialized || drawerOpen) return
+        hidePlayerOverlay()
+        updateDrawerValues()
+        drawerOpen = true
+        drawerScrim.visibility = View.VISIBLE
+        drawerScrim.alpha = 0f
+        drawerScrim.animate().alpha(1f).setDuration(180).start()
+        menuDrawer.visibility = View.VISIBLE
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(contentWidth.coerceAtLeast(1), View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(contentHeight.coerceAtLeast(1), View.MeasureSpec.AT_MOST)
+        menuDrawer.measure(widthSpec, heightSpec)
+        menuDrawer.translationY = menuDrawer.measuredHeight.toFloat()
+        menuDrawer.animate().translationY(0f).setDuration(180).start()
+    }
+
+    private fun closeClockDrawer() {
+        if (!::menuDrawer.isInitialized || !drawerOpen) return
+        drawerOpen = false
+        menuDrawer.animate().cancel()
+        val hideOffset = if (menuDrawer.height > 0) menuDrawer.height else menuDrawer.measuredHeight
+        drawerScrim.animate().alpha(0f).setDuration(150).withEndAction {
+            if (!drawerOpen) drawerScrim.visibility = View.GONE
+        }.start()
+        menuDrawer.animate().translationY(hideOffset.toFloat()).setDuration(150).withEndAction {
+            if (!drawerOpen) menuDrawer.visibility = View.GONE
+        }.start()
+    }
+
+    private fun updateDrawerValues() {
+        findViewById<TextView>(R.id.tv_dark_value).text = if (isDarkModeOn()) "开" else "关"
+        findViewById<TextView>(R.id.tv_lyrics_value).text =
+            if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"
+    }
+
+    /** 暗色模式开 = 时钟亮色主题关（和 main 菜单里那个开关同一套变量） */
+    private fun isDarkModeOn(): Boolean = !MeSettings.isEnabled(this, MeSettings.KEY_WHITE)
+
+    private fun toggleDarkMode() {
+        MeSettings.setEnabled(this, MeSettings.KEY_WHITE, isDarkModeOn())
+        // 只换颜色，不切 AppCompat 的夜间模式，避免整个界面重载
+        applyClockThemeColors()
+        updateDrawerValues()
+    }
+
+    /** 亮色/暗色就地换色：背景和时钟文字跟着来，不重载 Activity */
+    private fun applyClockThemeColors() {
+        val dark = isDarkModeOn()
+        val background = if (dark) Color.BLACK else Color.WHITE
+        val foreground = if (dark) Color.WHITE else Color.BLACK
+        window.setBackgroundDrawable(ColorDrawable(background))
+        findViewById<TextView>(R.id.tv_top).setTextColor(foreground)
+        findViewById<TextView>(R.id.tv_time).setTextColor(foreground)
+        findViewById<TextView>(R.id.tv_date).setTextColor(foreground)
+    }
+
+    private fun toggleLyrics() {
+        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+        MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, enabled)
+        showLyrics = enabled
+        MeService.me?.syncLyricsSetting()
+        applyClockTopBarLayout(true)
+        updateDrawerValues()
+    }
+
+    private fun rotateScreen() {
+        requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && !screenReverseFlag) {
+            screenReverseFlag = true
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+        } else if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !screenReverseFlag) {
+            screenReverseFlag = true
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+        } else if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && screenReverseFlag) {
+            // 重载会自动 screenReverseFlag = false
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            // 重载会自动 screenReverseFlag = false
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    // ---------------- 整屏手势 ----------------
+
+    private fun setupClockGestures() {
+        val touchLayer = findViewById<View>(R.id.clock_touch_layer)
+        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                // 小智启用时把单击延后到"确认不是双击"再执行，给双击唤醒让路；
+                // 未启用时保持原来的零延迟
+                if (MeSettings.xiaozhiEnabled) return false
+                showPlayerOverlay()
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!MeSettings.xiaozhiEnabled) return false
+                showPlayerOverlay()
+                return true
+            }
+
+            /** 双击：唤醒小智（会话中则打断重听） */
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val handled = XiaozhiAssistant.start()
+                if (handled) MeService.me?.print2LogView("双击时间区 唤醒小智")
+                return handled
+            }
+
+            /** 长按：熄屏 */
+            override fun onLongPress(e: MotionEvent?) {
+                lockScreen()
+            }
+
+            /** 上滑：拉出抽屉 */
+            override fun onFling(
+                e1: MotionEvent,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                val diffY = e2.y - e1.y
+                if (diffY < -100 && velocityY < -100) {
+                    openClockDrawer()
+                    return true
+                }
+                return false
+            }
+        })
+        touchLayer.setOnTouchListener { _, event ->
+            // 始终消费，保证所有事件都喂给 GestureDetector（双击才判得出来）
+            detector.onTouchEvent(event)
+            true
+        }
+    }
+
+    private fun lockScreen() {
+        val devicePolicyManager = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
+        if (devicePolicyManager.isAdminActive(adminComponentName)) {
+            try {
+                devicePolicyManager.lockNow()
+            } catch (e: Exception) {
+                showMsg("锁屏失败: ${e.message}")
+            }
+        }
+    }
+
+    // ---------------- 设置壁纸（和 DeskActivity 同一套文件） ----------------
+
+    private fun chooseWallpaper() {
+        Toast.makeText(this, "将图片或MP4视频放到内置存储的zyymeWallpaper中可每小时随机轮换", Toast.LENGTH_LONG).show()
+        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            Intent.ACTION_OPEN_DOCUMENT
+        } else {
+            Intent.ACTION_GET_CONTENT
+        }
+        val intent = Intent(action).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            type = "*/*"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/mp4"))
+            }
+        }
+        startActivityForResult(intent, REQUEST_PICK_WALLPAPER)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICK_WALLPAPER && resultCode == Activity.RESULT_OK) {
+            val source = data?.data ?: return
+            pendingWallpaperUri = source
+            if (isMp4Wallpaper(source)) {
+                saveWallpaperUri(source, isVideo = true)
+            } else {
+                val mimeType = contentResolver.getType(source)
+                if (mimeType?.startsWith("video/") == true) {
+                    Toast.makeText(this, "视频壁纸仅支持MP4格式", Toast.LENGTH_LONG).show()
+                    pendingWallpaperUri = null
+                    return
+                }
+                tryCropWallpaper(source)
+            }
+        } else if (requestCode == REQUEST_CROP_WALLPAPER && resultCode == Activity.RESULT_OK) {
+            val cropped = File(cacheDir, "desk_crop.jpg")
+            if (cropped.exists() && cropped.length() > 0L) {
+                saveWallpaperFile(cropped)
+            } else {
+                pendingWallpaperUri?.let { saveWallpaperUri(it) }
+            }
+        }
+    }
+
+    private fun tryCropWallpaper(source: Uri) {
+        val cropped = File(cacheDir, "desk_crop.jpg")
+        if (cropped.exists()) cropped.delete()
+        val output = FileProvider.getUriForFile(this, "$packageName.fileprovider", cropped)
+        val cropIntent = Intent("com.android.camera.action.CROP").apply {
+            setDataAndType(source, "image/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            putExtra("crop", "true")
+            putExtra("aspectX", resources.displayMetrics.widthPixels)
+            putExtra("aspectY", resources.displayMetrics.heightPixels)
+            putExtra("scale", true)
+            putExtra("return-data", false)
+            putExtra(MediaStore.EXTRA_OUTPUT, output)
+            putExtra("outputFormat", "JPEG")
+        }
+        val handlers = packageManager.queryIntentActivities(cropIntent, 0)
+        if (handlers.isEmpty()) {
+            saveWallpaperUri(source)
+            return
+        }
+        handlers.forEach {
+            grantUriPermission(
+                it.activityInfo.packageName,
+                output,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(cropIntent, REQUEST_CROP_WALLPAPER)
+        } catch (_: Exception) {
+            saveWallpaperUri(source)
+        }
+    }
+
+    private fun isMp4Wallpaper(source: Uri): Boolean {
+        if (contentResolver.getType(source).equals("video/mp4", ignoreCase = true)) return true
+        val displayName = try {
+            contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+        return (displayName ?: source.lastPathSegment).orEmpty().endsWith(".mp4", ignoreCase = true)
+    }
+
+    private fun saveWallpaperUri(source: Uri, isVideo: Boolean = false) {
+        Thread {
+            try {
+                val target = File(filesDir, if (isVideo) "desk.mp4" else "desk.jpg")
+                val temporary = File(filesDir, "${target.name}.tmp")
+                val input = contentResolver.openInputStream(source)
+                    ?: throw IllegalStateException("无法读取选择的壁纸")
+                input.use {
+                    FileOutputStream(temporary).use { output -> input.copyTo(output) }
+                }
+                check(temporary.renameTo(target)) { "无法保存壁纸" }
+                File(filesDir, if (isVideo) "desk.jpg" else "desk.mp4").delete()
+                timeHandler.post { onWallpaperSaved() }
+            } catch (e: Exception) {
+                timeHandler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun saveWallpaperFile(source: File) {
+        Thread {
+            try {
+                val target = File(filesDir, "desk.jpg")
+                source.inputStream().use { input ->
+                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                }
+                File(filesDir, "desk.mp4").delete()
+                timeHandler.post { onWallpaperSaved() }
+            } catch (e: Exception) {
+                timeHandler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun onWallpaperSaved() {
+        pendingWallpaperUri = null
+        loadClockWallpaper()
+        Toast.makeText(this, "壁纸已设置", Toast.LENGTH_SHORT).show()
     }
 
     private fun scheduleHourlyWallpaperUpdates() {
@@ -1169,6 +1454,7 @@ class ClockActivity : AppCompatActivity() {
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
+        timeHandler.removeCallbacks(overlayAutoHideRunnable)
         if (runnable != null) {
             timeHandler.removeCallbacks(runnable!!)
         }

@@ -61,44 +61,7 @@
         android:id="@+id/root_layout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
-        android:weightSum="15">
-
-
-        <LinearLayout
-            android:id="@+id/btm_layout1"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="2"
-            android:orientation="horizontal"
-            android:weightSum="2">
-
-            <Button
-                android:id="@+id/btn_back"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetRight="1dp"
-                android:insetBottom="0dp"
-                android:text="返回"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-            <Button
-                android:id="@+id/btn_stop"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:insetLeft="1dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="停止"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-
-        </LinearLayout>
+        android:orientation="vertical">
 
         <TextView
             android:id="@+id/tv_top"
@@ -116,9 +79,7 @@
             app:autoSizeStepGranularity="1sp"
             android:maxLines="2"
             android:includeFontPadding="false"
-            android:textAlignment="center"
-            android:clickable="true"
-            android:focusable="true"/>
+            android:textAlignment="center" />
 
         <TextView
             android:id="@+id/tv_time"
@@ -137,9 +98,7 @@
             android:fontFamily="@font/zyymeclock"
             android:maxLines="1"
             android:includeFontPadding="false"
-            android:textAlignment="center"
-            android:clickable="true"
-            android:focusable="true"/>
+            android:textAlignment="center" />
 
         <TextView
             android:id="@+id/tv_date"
@@ -157,203 +116,367 @@
             app:autoSizeStepGranularity="1sp"
             android:maxLines="2"
             android:includeFontPadding="false"
-            android:textAlignment="center"
-            android:clickable="true"
-            android:focusable="true"/>
+            android:textAlignment="center" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/clock_touch_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <FrameLayout
+        android:id="@+id/player_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/overlay_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#59000000" />
 
         <LinearLayout
-            android:id="@+id/music_progress_layout"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
+            android:id="@+id/player_panel"
+            android:layout_width="400dp"
+            android:layout_height="400dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_player_panel"
             android:orientation="vertical"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp">
+            android:weightSum="0.92">
 
-            <SeekBar
-                android:id="@+id/sb_music_progress"
+            <TextView
+                android:id="@+id/tv_song_name"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:enabled="false"
-                android:max="0"
-                android:paddingLeft="0dp"
-                android:paddingRight="0dp"
-                android:progress="0"
-                android:progressDrawable="@drawable/clock_seek_progress"
-                android:thumb="@drawable/clock_seek_thumb_hidden"
-                android:thumbOffset="0dp" />
+                android:layout_weight="0.2"
+                android:autoSizeTextType="uniform"
+                app:autoSizeTextType="uniform"
+                android:autoSizeMaxTextSize="60sp"
+                app:autoSizeMaxTextSize="60sp"
+                app:autoSizeMinTextSize="10sp"
+                app:autoSizeStepGranularity="1sp"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="2"
+                android:text=""
+                android:textAlignment="center"
+                android:textColor="#FFFFFF" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:gravity="center"
+                android:layout_weight="0.14"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <SeekBar
+                    android:id="@+id/sb_music_progress"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:enabled="false"
+                    android:max="0"
+                    android:paddingLeft="0dp"
+                    android:paddingRight="0dp"
+                    android:progress="0"
+                    android:progressDrawable="@drawable/clock_seek_progress"
+                    android:thumb="@drawable/clock_seek_thumb_hidden"
+                    android:thumbOffset="0dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tv_music_position"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:autoSizeTextType="uniform"
+                        app:autoSizeTextType="uniform"
+                        android:autoSizeMaxTextSize="16sp"
+                        app:autoSizeMaxTextSize="16sp"
+                        app:autoSizeMinTextSize="8sp"
+                        app:autoSizeStepGranularity="1sp"
+                        android:gravity="left|center_vertical"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="0:00"
+                        android:textColor="#B3FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tv_music_duration"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:autoSizeTextType="uniform"
+                        app:autoSizeTextType="uniform"
+                        android:autoSizeMaxTextSize="16sp"
+                        app:autoSizeMaxTextSize="16sp"
+                        app:autoSizeMinTextSize="8sp"
+                        app:autoSizeStepGranularity="1sp"
+                        android:gravity="right|center_vertical"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="0:00"
+                        android:textColor="#B3FFFFFF" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.36"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tv_music_position"
+                <ImageView
+                    android:id="@+id/btn_prev"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:gravity="left|center_vertical"
-                    android:includeFontPadding="false"
-                    android:text="0:00"
-                    android:textSize="12sp" />
+                    android:contentDescription="上一首"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_previous" />
 
-                <TextView
-                    android:id="@+id/tv_music_duration"
+                <ImageView
+                    android:id="@+id/btn_play"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1.3"
+                    android:contentDescription="播放暂停"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_play_pause" />
+
+                <ImageView
+                    android:id="@+id/btn_next"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:gravity="right|center_vertical"
-                    android:includeFontPadding="false"
-                    android:text="0:00"
-                    android:textSize="12sp" />
+                    android:contentDescription="下一首"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_next" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.22"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/btn_volm"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="音量减"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_volume_down" />
+
+                <ImageView
+                    android:id="@+id/btn_stop"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="停止"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_stop" />
+
+                <ImageView
+                    android:id="@+id/btn_volp"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="音量加"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/icon_volume_up" />
             </LinearLayout>
         </LinearLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/drawer_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="#99000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/menu_drawer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_clock_drawer"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
 
         <LinearLayout
-            android:id="@+id/btm_layout2"
+            android:id="@+id/row_return"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="3"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:weightSum="3">
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
 
-            <Button
-                android:id="@+id/btn_prev"
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetRight="1dp"
-                android:insetBottom="1dp"
-                android:text="上一首"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-            <Button
-                android:id="@+id/btn_play"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:insetLeft="1dp"
-                android:insetTop="0dp"
-                android:insetRight="1dp"
-                android:insetBottom="1dp"
-                android:text="播放暂停"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-            <Button
-                android:id="@+id/btn_next"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:insetLeft="1dp"
-                android:insetTop="0dp"
-                android:insetBottom="1dp"
-                android:text="下一首"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
+                android:gravity="center_vertical|start"
+                android:text="返回"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/btm_layout3"
+            android:id="@+id/row_applist"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="2"
-            android:insetTop="1dp"
-            android:insetBottom="0dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:weightSum="5"
-            app:backgroundTint="@color/clockBtnColor">
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
 
-            <Button
-                android:id="@+id/btn_volm"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="2"
-                android:insetTop="1dp"
-                android:insetRight="1dp"
-                android:insetBottom="0dp"
-                android:text="音量减"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-            <Button
-                android:id="@+id/btn_app"
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:insetTop="1dp"
-                android:insetRight="1dp"
-                android:insetBottom="0dp"
-                android:text="应用"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
-
-            <Button
-                android:id="@+id/btn_volp"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="2"
-                android:insetLeft="1dp"
-                android:insetTop="1dp"
-                android:insetBottom="0dp"
-                android:text="音量加"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
+                android:gravity="center_vertical|start"
+                android:text="应用列表"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/btm_layout4"
+            android:id="@+id/row_rotation"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:insetTop="1dp"
-            android:insetBottom="0dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:weightSum="6"
-            app:backgroundTint="@color/clockBtnColor">
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
 
-            <Button
-                android:id="@+id/btn_forward"
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="2"
-                android:insetLeft="1dp"
-                android:insetTop="1dp"
-                android:insetBottom="0dp"
-                android:text="快进"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
+                android:layout_weight="1"
+                android:gravity="center_vertical|start"
+                android:text="旋转屏幕"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
 
-            <Button
-                android:id="@+id/btn_minsize"
+        <LinearLayout
+            android:id="@+id/row_dark"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
+
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="2"
-                android:insetLeft="1dp"
-                android:insetTop="1dp"
-                android:insetBottom="0dp"
-                android:text="全屏"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
+                android:layout_weight="1"
+                android:gravity="center_vertical|start"
+                android:text="暗色模式"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
 
-            <Button
-                android:id="@+id/btn_rotation"
+            <TextView
+                android:id="@+id/tv_dark_value"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical|end"
+                android:text="关"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/row_lyrics"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
+
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="2"
-                android:insetLeft="1dp"
-                android:insetTop="1dp"
-                android:insetBottom="0dp"
-                android:text="旋转"
-                android:textSize="15sp"
-                app:backgroundTint="@color/clockBtnColor" />
+                android:layout_weight="1"
+                android:gravity="center_vertical|start"
+                android:text="显示歌词"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/tv_lyrics_value"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical|end"
+                android:text="关"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/row_wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical|start"
+                android:text="设置壁纸"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
         </LinearLayout>
     </LinearLayout>
 
