@@ -80,6 +80,11 @@ class ClockActivity : AppCompatActivity() {
         private const val BADGE_STATE_WALLPAPER = 0
         private const val BADGE_STATE_CLOCK = 1
         private const val BADGE_STATE_PLAYER = 2
+
+        /** 横屏播放浮窗的理想方形边长（dp），短边放不下这个尺寸时干脆铺满 */
+        private const val PLAYER_PANEL_IDEAL_DP = 340f
+        /** 横屏播放浮窗边长相对屏幕短边的最大占比 */
+        private const val PLAYER_PANEL_SIDE_RATIO = 0.88f
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -97,17 +102,12 @@ class ClockActivity : AppCompatActivity() {
     /** 小智对话状态/字幕变化时立刻刷一下顶部条 */
     private val xiaozhiCaptionListener: () -> Unit = {
         runOnUiThread {
-            if (clockMode) {
-                val top = findViewById<TextView>(R.id.tv_top)
-                val text = if (XiaozhiCaption.active) XiaozhiCaption.text else ""
-                if (top.text.toString() != text) top.text = text
-                applyClockTopBarLayout()
-            }
+            val top = findViewById<TextView>(R.id.tv_top)
+            val text = if (XiaozhiCaption.active) XiaozhiCaption.text else ""
+            if (top.text.toString() != text) top.text = text
+            applyClockTopBarLayout()
         }
     }
-
-    /** 新版小屏时钟不再有按钮态，进来就是全屏，这个标记恒为 true */
-    var clockMode = true
 
     private var returnPackage: String? = null
 
@@ -152,6 +152,8 @@ class ClockActivity : AppCompatActivity() {
     private var wallpaperSurfaceReady = false
     private var videoWallpaperFile: File? = null
     private lateinit var wallpaperMaskView: View
+    /** 当前是否真的有一张壁纸在显示（图片或视频），决定压暗遮罩要不要出来 */
+    private var wallpaperLoaded = false
     private var wallpaperBitmap: Bitmap? = null
     private var framebufferOverlay: ImageView? = null
     private var framebufferBitmap: Bitmap? = null
@@ -163,7 +165,7 @@ class ClockActivity : AppCompatActivity() {
     private var currentAutoWallpaper: File? = null
     private val hourlyWallpaperRunnable = object : Runnable {
         override fun run() {
-            if (clockMode && isActivityStarted && isScreenInteractive()) {
+            if (isActivityStarted && isScreenInteractive()) {
                 advanceAutoWallpaper()
             }
             scheduleHourlyWallpaperUpdates()
@@ -198,7 +200,6 @@ class ClockActivity : AppCompatActivity() {
      * 这首歌有歌词（哪怕当前这句没字），或者有天气预警信息时，顶部歌词条才占位。
      */
     private fun lyricsBarWanted(): Boolean {
-        if (!clockMode) return false
         if (XiaozhiCaption.active) return true
         val service = MeService.me ?: return false
         return (showLyrics && service.hasLyrics()) || service.weatherAlText.isNotEmpty()
@@ -209,7 +210,6 @@ class ClockActivity : AppCompatActivity() {
      * 竖屏/圆屏顶部条一直都在，横屏时只有歌词条要占位时才在。
      */
     private fun lyricsBarActive(): Boolean {
-        if (!clockMode) return false
         return lyricsBarWanted()
     }
 
@@ -218,7 +218,7 @@ class ClockActivity : AppCompatActivity() {
      * 收起时把占位还给 tvTime（tvTime 用两份高度切换）。
      */
     private fun applyClockTopBarLayout(force: Boolean = false) {
-        if (!clockMode || clockContentHeight <= 0) return
+        if (clockContentHeight <= 0) return
         val showTop = isRoundScreen || isVerticalLayout || lyricsBarWanted()
         if (!force && showTop == enableTop) return
         val tvTop = findViewById<TextView>(R.id.tv_top)
@@ -260,18 +260,6 @@ class ClockActivity : AppCompatActivity() {
         // 横屏flag 会根据重力自动选择时钟模式的横屏方向
         if (resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE && MeSettings.isEnabled(this, MeSettings.KEY_LANDSCAPE)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-
-        // 不显示秒的flag  24小时制flag
-        val flag24 = MeSettings.isEnabled(this, MeSettings.KEY_T24)
-        if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) {
-            if (flag24) {
-                sdfHmsmde = SimpleDateFormat("H:mm.M月d日 E")
-            } else {
-                sdfHmsmde = SimpleDateFormat("h:mm.M月d日 E")
-            }
-        } else if (flag24) {
-            sdfHmsmde = SimpleDateFormat("H:mm:ss.M月d日 E")
         }
 
 
@@ -384,35 +372,32 @@ class ClockActivity : AppCompatActivity() {
                 setTextIfChanged(tvSongName, service?.lastEcho.orEmpty())
                 val showPause = service?.shouldShowPauseIcon() == true
                 if (playButton.isSelected != showPause) playButton.isSelected = showPause
-                val lyric = if (showLyrics) service?.getCurrentLyric(millis) else null
-                if (clockMode) {
-                    // 这首歌有歌词（或来了天气预警）时这条常驻占位，里面有没有字按下面的刷新逻辑
-                    if (lyricsBarActive()) {
-                        val text = lyricsBarText(millis)
-                        if (tvTop.text.toString() != text) tvTop.text = text
-                    } else if (tvTop.text.isNotEmpty()) {
-                        tvTop.text = ""
-                    }
-                    // 切歌后歌词是异步加载的，加载完/清空时高度要跟着切换
-                    applyClockTopBarLayout()
+                // 歌词固定只走顶部条，tvDate 不再放歌词
+                // 这首歌有歌词（或来了天气预警）时这条常驻占位，里面有没有字按下面的刷新逻辑
+                if (lyricsBarActive()) {
+                    val text = lyricsBarText(millis)
+                    if (tvTop.text.toString() != text) tvTop.text = text
+                } else if (tvTop.text.isNotEmpty()) {
+                    tvTop.text = ""
                 }
+                // 切歌后歌词是异步加载的，加载完/清空时高度要跟着切换
+                applyClockTopBarLayout()
                 if (SystemClock.elapsedRealtime() >= showMsgUntil) {
                     val batInfo = service?.batInfo.orEmpty()
                     val playTime = millis?.let {
                         String.format("%2d:%02d", it / 60000, (it % 60000) / 1000)
                     }
-                    if (showLyrics && !clockMode) {
-                        setTextIfChanged(
-                            tvDate,
-                            if (millis != null && lyric != null) lyric else batInfo + hmsmde[1]
-                        )
-                    } else if (lyricsBarActive()) {
+                    if (lyricsBarActive()) {
                         if (isVerticalLayout) {
-                            val secondLine = (batInfo + (playTime?.let { "▷$it" } ?: "")).trimEnd()
-                            setTextIfChanged(
-                                tvDate,
-                                hmsmde[1] + (secondLine.takeIf { it.isNotEmpty() }?.let { "\n$it" } ?: "")
-                            )
+                            // 竖屏/圆屏：有电量就另起一行；没有电量时不换行，
+                            // 该行的播放时间也跟在星期后面，不留空行
+                            val playSuffix = playTime?.let { "▷$it" }.orEmpty()
+                            val text = if (batInfo.isBlank()) {
+                                hmsmde[1] + (playSuffix.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
+                            } else {
+                                hmsmde[1] + "\n" + (batInfo + playSuffix).trimEnd()
+                            }
+                            setTextIfChanged(tvDate, text)
                         } else {
                             setTextIfChanged(tvDate, batInfo + hmsmde[1] + (playTime?.let { " ▷$it" } ?: ""))
                         }
@@ -422,6 +407,10 @@ class ClockActivity : AppCompatActivity() {
                     } else {
                         setTextIfChanged(tvDate, batInfo + hmsmde[1] + (playTime?.let { " ▷$it" } ?: ""))
                     }
+                    // 日期行数跟着内容走：只有日期时锁成一行（不让它自己折行），
+                    // 带电量或播放进度时才放开第二行
+                    val dateLines = tvDate.text.count { it == '\n' } + 1
+                    if (tvDate.maxLines != dateLines) tvDate.maxLines = dateLines
                 }
                 if ((showLyrics && millis != null) || service?.weatherAlText?.isNotEmpty() == true) {
                     timeHandler.postDelayed(this, 250)
@@ -460,20 +449,18 @@ class ClockActivity : AppCompatActivity() {
         MeService.me?.restoreForeground()
         // NEXTWAKE 闹钟可能被系统清掉，每次恢复都补一次唤醒检查，Go 会去重并重新下发。
         // 闹钟响铃拉起这个界面时不能再补（keepOn 只有 ALARM 才会带），否则可能重复触发响铃
-        val alarmLaunch = clockMode || intent.getBooleanExtra("keepOn", false)
+        val alarmLaunch = intent.getBooleanExtra("keepOn", false)
         if (!alarmLaunch) MeService.me?.requestNextWakeRefresh()
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         MeService.me?.syncLyricsSetting()
         setFullscreen()
         AmbientBrightnessController.applyLatestTo(window)
         XiaozhiCaption.addListener(xiaozhiCaptionListener)
-        if (clockMode) {
-            // 歌词开关、这首歌有没有歌词都可能在这期间变过，重算一次顶部条
-            applyClockTopBarLayout(true)
-            wallpaperView.post {
-                loadClockWallpaper()
-                scheduleHourlyWallpaperUpdates()
-            }
+        // 歌词开关、这首歌有没有歌词都可能在这期间变过，重算一次顶部条
+        applyClockTopBarLayout(true)
+        wallpaperView.post {
+            loadClockWallpaper()
+            scheduleHourlyWallpaperUpdates()
         }
     }
 
@@ -504,7 +491,6 @@ class ClockActivity : AppCompatActivity() {
     }
 
     private fun setFullScreenClock() {
-        clockMode = true
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         loadClockWallpaper()
         scheduleHourlyWallpaperUpdates()
@@ -567,7 +553,7 @@ class ClockActivity : AppCompatActivity() {
             // 用竖屏布局，让tvDate元素换行
             isVerticalLayout = true
         }
-        // 竖屏/圆屏的秒要换到第二行，按当前设置重算一次时间格式
+        // 时间格式：圆屏按横屏走，竖屏才换行；这里必须在 isRound 判定之后算
         applyClockTimeFormat()
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
         // 顶部条是否显示取决于这首歌有没有歌词/天气预警，可能和上面按方向算出来的不一样
@@ -582,27 +568,27 @@ class ClockActivity : AppCompatActivity() {
         setBadgeClockVisible(!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
     }
 
-    /** 播放器面板：屏幕小到几乎占满时直接铺满不留边距，圆屏也是铺满 */
+    /** 播放器面板：屏幕小到放不下方形浮窗时直接铺满不留边距，圆屏也是铺满 */
     private fun applyPlayerPanelLayout() {
         if (!::playerPanel.isInitialized || contentWidth <= 0 || contentHeight <= 0) return
+        val density = resources.displayMetrics.density
         val panelWidth: Int
         val panelHeight: Int
         if (isRoundScreen) {
             panelWidth = contentWidth
             panelHeight = contentHeight
         } else {
-            val widthCandidate = (contentWidth * 0.88f).toInt()
-            val heightCandidate = minOf(
-                (contentHeight * 0.88f).toInt(),
-                (widthCandidate * 1.2f).toInt()
-            )
-            // 两个方向都贴着屏幕了，再留边距就没意义了，直接铺满
-            if (widthCandidate >= contentWidth * 0.85f && heightCandidate >= contentHeight * 0.85f) {
+            // 横竖屏统一：浮窗是正方形，短边按 dpi 换算成 dp 后，边长取"短边占比"和理想边长的较小值。
+            // 短边连理想边长都放不下，再留边距就没意义了，直接铺满
+            val shortSidePx = minOf(contentWidth, contentHeight)
+            val shortSideDp = shortSidePx / density
+            if (shortSideDp < PLAYER_PANEL_IDEAL_DP) {
                 panelWidth = contentWidth
                 panelHeight = contentHeight
             } else {
-                panelWidth = widthCandidate
-                panelHeight = heightCandidate
+                val sideDp = minOf(shortSideDp * PLAYER_PANEL_SIDE_RATIO, PLAYER_PANEL_IDEAL_DP)
+                panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
+                panelHeight = panelWidth
             }
         }
         val lp = playerPanel.layoutParams
@@ -625,16 +611,34 @@ class ClockActivity : AppCompatActivity() {
         }
     }
 
-    /** 抽屉：行高固定 48dp，整体放不下就滚动 */
+    /** 抽屉：行高固定 48dp，整体放不下就滚动；圆屏两侧和底部让出圆弧 */
     private fun applyDrawerLayout() {
         if (!::menuDrawer.isInitialized || contentHeight <= 0) return
         val rows = drawerRows
         if (rows.isEmpty()) return
         val density = resources.displayMetrics.density
+        val verticalPadding = (8 * density).toInt()
+        // 圆屏：左右参照时钟文字那套算法（W/7 + 10dp）再减半收窄，底部让出圆弧
+        // （跟 rootLayout 的 bottomPadding 一致），不然最后一行和右侧的"开/关"会被圆边切掉。
+        // 背景仍然全宽贴底，只缩内容
+        val horizontalInset = if (isRoundScreen) (contentWidth / 8) else 0
+        val bottomInset = if (isRoundScreen) contentHeight / 8 else 0
+        val targetBottom = if (isRoundScreen) bottomInset else verticalPadding
+        if (menuDrawer.paddingLeft != horizontalInset || menuDrawer.paddingBottom != targetBottom) {
+            menuDrawer.setPadding(horizontalInset, verticalPadding, horizontalInset, targetBottom)
+        }
+        // 圆屏的缩进全部交给抽屉这一层，行内不再叠加 XML 里那 20dp，免得两层加起来过大
+        val rowPadding = if (isRoundScreen) 0 else (20 * density).toInt()
+        rows.forEach { row ->
+            if (row.paddingLeft != rowPadding) {
+                row.setPadding(rowPadding, row.paddingTop, rowPadding, row.paddingBottom)
+            }
+        }
         // 行高是 XML 里写死的 48dp，这里只算滚动区能不能全放下（隐藏的行不占位）
         val visibleCount = rows.count { it.visibility == View.VISIBLE }
         val contentNeeded = visibleCount * (48 * density).toInt()
-        val maxHeight = (contentHeight * 0.82f).toInt()
+        // 圆屏底部那段圆弧不参与可用高度
+        val maxHeight = ((contentHeight - bottomInset) * 0.82f).toInt()
         val scroll = findViewById<ScrollView>(R.id.drawer_scroll)
         val lp = scroll.layoutParams
         val targetHeight = minOf(contentNeeded, maxHeight)
@@ -728,6 +732,16 @@ class ClockActivity : AppCompatActivity() {
         val progress = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
         val progressTarget = if (visible && isRoundScreen) View.VISIBLE else View.GONE
         if (progress.visibility != progressTarget) progress.visibility = progressTarget
+        // 壁纸上那层压暗遮罩只给时间层用，吧唧模式只剩壁纸时一起收掉
+        applyWallpaperMaskVisibility()
+    }
+
+    /** 壁纸压暗遮罩：有壁纸、且时间层在用的时候才显示 */
+    private fun applyWallpaperMaskVisibility() {
+        if (!::wallpaperMaskView.isInitialized) return
+        val needMask = wallpaperLoaded && (!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
+        val target = if (needMask) View.VISIBLE else View.GONE
+        if (wallpaperMaskView.visibility != target) wallpaperMaskView.visibility = target
     }
 
     /** 整屏单击：普通模式直接出播放器，吧唧模式按 壁纸→时间→播放器 轮 */
@@ -823,6 +837,8 @@ class ClockActivity : AppCompatActivity() {
         drawerScrim.alpha = 0f
         drawerScrim.animate().alpha(1f).setDuration(180).start()
         menuDrawer.visibility = View.VISIBLE
+        // 每次滑出都从第一项开始，不保留上次的滚动位置
+        findViewById<ScrollView>(R.id.drawer_scroll).scrollTo(0, 0)
         val widthSpec = View.MeasureSpec.makeMeasureSpec(contentWidth.coerceAtLeast(1), View.MeasureSpec.EXACTLY)
         val heightSpec = View.MeasureSpec.makeMeasureSpec(contentHeight.coerceAtLeast(1), View.MeasureSpec.AT_MOST)
         menuDrawer.measure(widthSpec, heightSpec)
@@ -900,18 +916,20 @@ class ClockActivity : AppCompatActivity() {
         updateDrawerValues()
     }
 
-    /** 按"不显示秒/24小时制"和当前是否竖屏重算时间格式，改完立刻生效 */
+    /** 按"不显示秒/24小时制"和当前布局重算时间格式，改完立刻生效 */
     private fun applyClockTimeFormat() {
         val flag24 = MeSettings.isEnabled(this, MeSettings.KEY_T24)
         val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
         val hour = if (flag24) "H:mm" else "h:mm"
-        sdfHmsmde = if (isVerticalLayout && showSeconds) {
-            // 竖屏/圆屏把秒换到第二行
+        // 圆屏走横屏格式（时间一行）；不是圆屏才看比例决定竖屏格式，竖屏时秒单独一行。
+        // 日期一直是"12月1日 周二"，要不要换行由 tvDate 的 maxLines 按内容决定
+        val portraitFormat = isVerticalLayout && !isRoundScreen
+        sdfHmsmde = if (portraitFormat && showSeconds) {
             SimpleDateFormat("$hour\nss.M月d日 E")
         } else {
             SimpleDateFormat(if (showSeconds) "$hour:ss.M月d日 E" else "$hour.M月d日 E")
         }
-        findViewById<TextView>(R.id.tv_time).maxLines = if (isVerticalLayout) 2 else 1
+        findViewById<TextView>(R.id.tv_time).maxLines = if (portraitFormat) 2 else 1
     }
 
     /** 保持亮屏，设置项和 DeskActivity 共用同一个 key */
@@ -1165,7 +1183,6 @@ class ClockActivity : AppCompatActivity() {
 
     private fun scheduleHourlyWallpaperUpdates() {
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
-        if (!clockMode) return
         val remainder = System.currentTimeMillis() % HOUR_MILLIS
         val delay = (HOUR_MILLIS - remainder).coerceAtLeast(1000L)
         timeHandler.postDelayed(hourlyWallpaperRunnable, delay)
@@ -1262,7 +1279,7 @@ class ClockActivity : AppCompatActivity() {
     }
 
     private fun loadClockWallpaper() {
-        if (isFinishing || !clockMode) return
+        if (isFinishing) return
         hideClockWallpaper()
         val auto = selectAutoWallpaper()
         val savedVideo = File(filesDir, "desk.mp4")
@@ -1270,7 +1287,8 @@ class ClockActivity : AppCompatActivity() {
         if (selected.extension.equals("mp4", ignoreCase = true)) {
             videoWallpaperFile = selected
             wallpaperVideoView.visibility = if (FramebufferFrameRenderer.isStreaming()) View.GONE else View.VISIBLE
-            wallpaperMaskView.visibility = View.VISIBLE
+            wallpaperLoaded = true
+            applyWallpaperMaskVisibility()
             startVideoWallpaper()
             return
         }
@@ -1296,13 +1314,15 @@ class ClockActivity : AppCompatActivity() {
         wallpaperBitmap = bitmap
         wallpaperView.setImageBitmap(bitmap)
         wallpaperView.visibility = View.VISIBLE
-        wallpaperMaskView.visibility = View.VISIBLE
+        wallpaperLoaded = true
+        applyWallpaperMaskVisibility()
         if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
     }
 
     private fun hideClockWallpaper() {
         releaseWallpaperPlayer()
         videoWallpaperFile = null
+        wallpaperLoaded = false
         wallpaperVideoView.visibility = View.GONE
         wallpaperView.visibility = View.GONE
         wallpaperMaskView.visibility = View.GONE
@@ -1313,7 +1333,7 @@ class ClockActivity : AppCompatActivity() {
 
     private fun startVideoWallpaper() {
         val file = videoWallpaperFile ?: return
-        if (!clockMode || !isActivityStarted || isFinishing || FramebufferFrameRenderer.isStreaming()) return
+        if (!isActivityStarted || isFinishing || FramebufferFrameRenderer.isStreaming()) return
         wallpaperVideoView.visibility = View.VISIBLE
         if (!wallpaperSurfaceReady || wallpaperPlayer != null) return
         try {
@@ -1325,7 +1345,7 @@ class ClockActivity : AppCompatActivity() {
                 updateVideoWallpaperSize(width, height)
             }
             player.setOnPreparedListener {
-                if (wallpaperPlayer === it && clockMode && isActivityStarted) {
+                if (wallpaperPlayer === it && isActivityStarted) {
                     it.setVolume(0f, 0f)
                     updateVideoWallpaperSize(it.videoWidth, it.videoHeight)
                     it.start()
@@ -1333,7 +1353,7 @@ class ClockActivity : AppCompatActivity() {
             }
             player.setOnCompletionListener { it.seekTo(0) }
             player.setOnSeekCompleteListener {
-                if (wallpaperPlayer === it && clockMode && isActivityStarted) it.start()
+                if (wallpaperPlayer === it && isActivityStarted) it.start()
             }
             player.setOnErrorListener { _, _, _ ->
                 onVideoWallpaperFailed()
@@ -1616,17 +1636,15 @@ class ClockActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(keyEvent: KeyEvent?): Boolean {
-        if (clockMode) {
-            when (keyEvent?.action) {
-                KeyEvent.ACTION_DOWN -> {
-                    if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
-                        return true
-                    }
+        when (keyEvent?.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
+                    return true
                 }
-                KeyEvent.ACTION_UP -> {
-                    if (MeService.me?.keyHandle(keyEvent.keyCode, false, keyEvent.repeatCount) == true) {
-                        return true
-                    }
+            }
+            KeyEvent.ACTION_UP -> {
+                if (MeService.me?.keyHandle(keyEvent.keyCode, false, keyEvent.repeatCount) == true) {
+                    return true
                 }
             }
         }
