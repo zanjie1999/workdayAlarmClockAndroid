@@ -225,6 +225,8 @@ object XiaozhiAssistant {
             silenceTimeoutMs = MeSettings.getXiaozhiSilenceTimeout(ctx) * 1000L,
             pauseMedia = MeSettings.isXiaozhiPauseMedia(ctx),
             micDenoise = MeSettings.isXiaozhiMicDenoise(ctx),
+            autoGain = MeSettings.isXiaozhiAutoGain(ctx),
+            aiDenoise = MeSettings.isXiaozhiAiDenoise(ctx),
             allowPhoto = MeSettings.isXiaozhiAllowPhoto(ctx),
             talkInterrupt = MeSettings.isXiaozhiTalkInterrupt(ctx)
         )
@@ -239,6 +241,8 @@ object XiaozhiAssistant {
         }
         stateMachine.autoContinue = cfg.autoContinue
         stateMachine.silenceTimeoutMs = cfg.silenceTimeoutMs
+        // AI 降噪关掉且没有会话在跑，就把模型会话还回去（0.54MB 权重 + ORT 的 arena 不白占）
+        if (!cfg.aiDenoise && !sessionActive) VoiceWakeBridge.releaseDenoise()
         if (!cfg.enabled && sessionActive) stop("模块已关闭")
         // 开关或唤醒词改过都要重新同步待机监听
         syncIdleListening()
@@ -962,8 +966,19 @@ object XiaozhiAssistant {
         } else {
             idleVoiceMode = false
         }
+        // AI 降噪 / 自动增益是音源之上的公共处理层，待机监听也得走一遍，
+        // 否则唤醒用的是原始音频、对话用的是处理过的，同一个麦克风两套声音
+        val idleAiDenoise = if (config.aiDenoise) {
+            VoiceWakeBridge.prepareDenoise(ctx).also { ok ->
+                if (!ok) log("AI 降噪不可用：${VoiceWakeBridge.errorMessage() ?: "未知原因"}")
+            }
+        } else {
+            false
+        }
         val created = XiaozhiAudioCapture(
             denoise = idleDenoise,
+            autoGain = config.autoGain,
+            aiDenoise = idleAiDenoise,
             onPacket = {},
             onLevel = {},
             onError = { message ->
@@ -1088,8 +1103,21 @@ object XiaozhiAssistant {
         } else {
             null
         }
+        // AI 降噪的模型在插件里：先预热再开录音。建 session 要几百毫秒，放到采集线程上
+        // 会让唤醒和首句都多等一会儿。失败就这一次按原始音频走，别让整个会话起不来。
+        val aiDenoise = if (config.aiDenoise) {
+            appContext?.let { ctx ->
+                VoiceWakeBridge.prepareDenoise(ctx).also { ok ->
+                    if (!ok) log("AI 降噪不可用：${VoiceWakeBridge.errorMessage() ?: "未知原因"}")
+                }
+            } ?: false
+        } else {
+            false
+        }
         val created = XiaozhiAudioCapture(
             denoise = config.micDenoise,
+            autoGain = config.autoGain,
+            aiDenoise = aiDenoise,
             onPacket = { packet -> if (sendAudio) transport?.sendBinary(packet) },
             onLevel = { rms -> onVoiceLevel(rms) },
             onError = { message -> post { failSession(message) } },

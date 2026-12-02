@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
+import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -14,6 +15,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 采集音源由 [denoise] 决定：开 = `VOICE_COMMUNICATION`（配合宿主侧 `MODE_IN_COMMUNICATION`
  * 才生效，回声消除/降噪/AGC 全部交给 HAL），关 = `MIC`（裸麦）。
  * 这里**不额外挂 AudioEffect**——叠在 HAL 的处理上只会把声音削过头。
+ *
+ * 音源之上还有一层公共后处理（[aiDenoise] + [autoGain]），在采集线程上原地做一次：
+ * 唤醒扇出、预滚缓冲、上行拿到的是同一份音频，换音源不会换出一套不同的声音。
+ * 打断阈值单独走原始电平（[onLevel]），不受增益影响。
  *
  * 线程模型（老机器上编码和发网络都可能卡几十上百毫秒，必须跟采集分开）：
  * - "xiaozhi-capture"：只做 AudioRecord.read(20ms) + RMS，读到的样本丢进 [segments]；
@@ -27,6 +32,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 class XiaozhiAudioCapture(
     /** 降噪开关：开走语音通话链路（HAL 出 AEC/NS/AGC），关走裸麦 `MIC` */
     private val denoise: Boolean = false,
+    /** 自动增益：按说话段的响度补偿电平，只作用于上行 */
+    private val autoGain: Boolean = false,
+    /** AI 降噪：走唤醒插件里的 GTCRN，插件没准备好时自动退化成原始音频 */
+    private val aiDenoise: Boolean = false,
     onPacket: (ByteArray) -> Unit,
     private val onLevel: (Double) -> Unit = {},
     private val onError: (String) -> Unit = {},
@@ -68,6 +77,10 @@ class XiaozhiAudioCapture(
     private var encoder: OpusEncoderApi? = null
 
     private val chunker = PcmFrameChunker(XiaozhiProtocol.UPLOAD_FRAME_SAMPLES)
+
+    /** 上行链路的两个后处理，都在编码线程上跑，采集线程一点没动 */
+    private val gain = if (autoGain) AutoGain() else null
+    private var denoiseOut = ShortArray(0)
     private val preroll = ShortArray(SAMPLE_RATE / 2)
     private var prerollWrite = 0
     private var prerollFilled = 0
@@ -142,7 +155,11 @@ class XiaozhiAudioCapture(
         segments = newSegmentQueue()
         // 不挂 AudioEffect：VOICE_COMMUNICATION 音频源 + 通话模式已经带 HAL 的 AEC/NS/AGC，
         // 再叠一层 NoiseSuppressor 只会把声音削得更狠
-        log("录音参数 音源=${audioSourceName} 音效=${if (denoise) "HAL 内置" else "无"}")
+        log(
+            "录音参数 音源=${audioSourceName} 音效=${if (denoise) "HAL 内置" else "无"}" +
+                    " | 自动增益=${if (autoGain) "开" else "关"}" +
+                    " | AI降噪=${if (aiDenoise) "开" else "关"}"
+        )
         try {
             recorder.startRecording()
         } catch (e: Exception) {
@@ -199,6 +216,7 @@ class XiaozhiAudioCapture(
      */
     fun feedPreroll(samples: ShortArray) {
         if (samples.isEmpty()) return
+        // 预滚缓冲存的就是 processInPlace 之后的音频，跟实时流同一套处理，直接塞就行
         if (!segments.offer(samples)) {
             segments.poll()
             segments.offer(samples)
@@ -291,8 +309,13 @@ class XiaozhiAudioCapture(
                     continue
                 }
                 samplesRead += read
-                appendPreroll(readBuffer, read)
+                // 打断阈值比的是**原始**电平：增益会把 RMS 拉到统一目标，
+                // 拿处理后的值去比固定阈值就完全没意义了
                 onLevel(computeRms(readBuffer, read))
+                // 公共处理层就放在这里：唤醒扇出和上行都是从 readBuffer 拿数据，
+                // 在采集线程原地处理一遍，两边看到的就是同一份「降噪 + 增益后」的音频
+                processInPlace(readBuffer, read)
+                appendPreroll(readBuffer, read)
                 // 唤醒监听：只转发引用，拷贝在接收方自己做
                 onPcm?.invoke(readBuffer, read)
                 // 这里只做搬运，编码和发网络都在另一个线程，慢死也卡不住录音。
@@ -337,6 +360,28 @@ class XiaozhiAudioCapture(
         }
         // 收尾补一条，别把最后这几秒的数据丢掉
         reportStats(force = true)
+    }
+
+    /**
+     * 公共处理层：先降噪，再补增益，原地改写 [samples]。
+     *
+     * 顺序不能反——先补增益会把底噪一起顶上去，降噪就再没有可分辨的噪声底了。
+     * 放在采集线程上是刻意的：待机监听的实例根本没建编码线程（`encode = false`），
+     * 挂到编码线程上就只剩会话能享受，唤醒那边还是原始音频。
+     *
+     * 代价是采集线程每一段多了几毫秒：GTCRN 在 A7 上 RTF 大约 0.1，20ms 的数据算 2ms 上下，
+     * AudioRecord 的缓冲有 1 秒，这点抖动吃得下。
+     */
+    private fun processInPlace(samples: ShortArray, length: Int) {
+        if (!aiDenoise && gain == null) return
+        if (aiDenoise) {
+            if (denoiseOut.size < length) denoiseOut = ShortArray(length)
+            // 降噪器不可用（插件被卸载、模型加载失败）就当没开，别把这一段吞掉
+            if (VoiceWakeBridge.denoise(samples, denoiseOut, length)) {
+                System.arraycopy(denoiseOut, 0, samples, 0, length)
+            }
+        }
+        gain?.process(samples, length)
     }
 
     private fun encodeAndSend(segment: ShortArray) {

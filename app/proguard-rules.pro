@@ -36,7 +36,7 @@
 # 语音唤醒插件：插件是独立 APK，里面的类实现的是**包名+类名**的 WakeWordHost。
 # 主包这边一旦被混淆成 e2.a，插件的实现类就 checkcast 不过去
 # （java.lang.ClassCastException: WakeWordEngine cannot be cast to e2.a）。
--keep interface com.zyyme.workdayalarmclock.wake.WakeWordHost { *; }
--keep interface com.zyyme.workdayalarmclock.wake.WakeWordHost$Listener { *; }
--keep class com.zyyme.workdayalarmclock.wake.WakeWordDefaults { *; }
+# 这两个包里的接口全是跨 APK 的类型契约，跟着改名字一律会断，统一整包保留。
+-keep interface com.zyyme.workdayalarmclock.wake.** { *; }
+-keep class com.zyyme.workdayalarmclock.wake.** { *; }
 -keep class com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge { *; }

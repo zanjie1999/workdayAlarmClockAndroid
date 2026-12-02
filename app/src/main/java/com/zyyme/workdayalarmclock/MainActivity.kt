@@ -1351,6 +1351,13 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(micDenoiseSwitch)
 
+        val autoGainSwitch = Switch(this).apply {
+            text = "自动增益"
+            isChecked = MeSettings.isXiaozhiAutoGain(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(autoGainSwitch)
+
         // 说话打断：播报中音量突然变高就当成人在说话，直接打断。
         val talkInterruptSwitch = Switch(this).apply {
             text = "说话打断"
@@ -1437,6 +1444,25 @@ class MainActivity : AppCompatActivity() {
             addView(wakeSensitivityBar)
         }
 
+        // AI 降噪：模型和 so 都在唤醒插件里，没装或者版本太旧就走同一套下载引导
+        val aiDenoiseSwitch = Switch(this).apply {
+            text = "AI降噪"
+            isChecked = MeSettings.isXiaozhiAiDenoise(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        aiDenoiseSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!checked) return@setOnCheckedChangeListener
+            if (!MeUpdater.isPluginInstalled(this@MainActivity)) {
+                aiDenoiseSwitch.isChecked = false
+                showVoiceWakeInstallDialog(forDenoise = true)
+                return@setOnCheckedChangeListener
+            }
+            // 关掉两个系统降噪开关
+            micDenoiseSwitch.isChecked = false
+            wakeDenoiseSwitch.isChecked = false
+        }
+        container.addView(aiDenoiseSwitch)
+
         val voiceWakeSwitch = Switch(this).apply {
             text = "语音唤醒"
             isChecked = MeSettings.isXiaozhiVoiceWake(this@MainActivity)
@@ -1478,7 +1504,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("保存") { _, _ ->
                 saveXiaozhiSettings(
                     deviceIdInput, wsInput, tokenInput, silenceInput,
-                    autoContinueSwitch, pauseMediaSwitch, micDenoiseSwitch, allowPhotoSwitch,
+                    autoContinueSwitch, pauseMediaSwitch, micDenoiseSwitch, autoGainSwitch,
+                    aiDenoiseSwitch, allowPhotoSwitch,
                     voiceWakeSwitch, talkInterruptSwitch, wakeDenoiseSwitch,
                     wakeKeywordsInput, wakeSensitivityBar
                 )
@@ -1501,18 +1528,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 语音唤醒插件没装时弹这个：下载走 MeUpdater 那套（GitHub Release 固定 tag=voicewake），
-     * 下载完自动拉起安装器；装完回来再点一次开关就能开了。
+     * 插件没装、或者版本低于 [MeUpdater.PLUGIN_MIN_VERSION_CODE] 时弹这个：
+     * 下载走 MeUpdater 那套（GitHub Release 固定 tag=voicewake），下载完自动拉起安装器；
+     * 装完回来再点一次开关就能开了。
+     *
+     * @param forDenoise 是「AI 降噪」触发的，正文换成降噪的说法
      */
-    private fun showVoiceWakeInstallDialog() {
-        val installed = MeUpdater.pluginVersionName(this)
+    private fun showVoiceWakeInstallDialog(forDenoise: Boolean = false) {
+        val installedVersion = MeUpdater.pluginVersionName(this)
+        val state = if (installedVersion == null) {
+            "当前未安装"
+        } else {
+            "当前已装 $installedVersion，需要更新"
+        }
         AlertDialog.Builder(this)
-            .setTitle("需要语音唤醒插件")
+            .setTitle(if (installedVersion == null) "需要语音唤醒插件" else "需要更新语音唤醒插件")
             .setMessage(
-                "语音唤醒功能放在单独的插件里（约 30MB），装完才能开启。\n\n" +
-                        if (installed == null) "当前未安装。" else "当前已装版本 $installed。"
+                (if (forDenoise) {
+                    "AI降噪功能放在语音唤醒插件里（约 40MB），装完才能开启。\n\n"
+                } else {
+                    "语音唤醒功能放在单独的插件里（约 40MB），装完才能开启。\n\n"
+                }) + state + "\n安装后请重启APP"
             )
-            .setPositiveButton("下载") { _, _ ->
+            .setPositiveButton(if (installedVersion == null) "下载" else "更新") { _, _ ->
                 Toast.makeText(this, "开始下载，完成后会弹出安装", Toast.LENGTH_SHORT).show()
                 MeUpdater.installPlugin(this)
             }
@@ -1528,6 +1566,8 @@ class MainActivity : AppCompatActivity() {
         autoContinueSwitch: Switch,
         pauseMediaSwitch: Switch,
         micDenoiseSwitch: Switch,
+        autoGainSwitch: Switch,
+        aiDenoiseSwitch: Switch,
         allowPhotoSwitch: Switch,
         voiceWakeSwitch: Switch,
         talkInterruptSwitch: Switch,
@@ -1549,6 +1589,8 @@ class MainActivity : AppCompatActivity() {
         MeSettings.setXiaozhiAutoContinue(this, autoContinueSwitch.isChecked)
         MeSettings.setXiaozhiPauseMedia(this, pauseMediaSwitch.isChecked)
         MeSettings.setXiaozhiMicDenoise(this, micDenoiseSwitch.isChecked)
+        MeSettings.setXiaozhiAutoGain(this, autoGainSwitch.isChecked)
+        MeSettings.setXiaozhiAiDenoise(this, aiDenoiseSwitch.isChecked)
         MeSettings.setXiaozhiAllowPhoto(this, allowPhotoSwitch.isChecked)
         MeSettings.setXiaozhiVoiceWake(this, voiceWakeSwitch.isChecked)
         MeSettings.setXiaozhiTalkInterrupt(this, talkInterruptSwitch.isChecked)

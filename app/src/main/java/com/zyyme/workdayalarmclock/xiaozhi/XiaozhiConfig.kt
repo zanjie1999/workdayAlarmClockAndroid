@@ -18,6 +18,10 @@ data class XiaozhiConfig(
     val pauseMedia: Boolean = true,
     /** 麦克风降噪：开=VOICE_COMMUNICATION + 通话模式（HAL 处理），关=MIC 裸麦（默认关） */
     val micDenoise: Boolean = false,
+    /** 自动增益：裸麦电平低，按说话段的响度做慢速补偿，只作用于上行（默认开） */
+    val autoGain: Boolean = true,
+    /** AI 降噪：调唤醒插件里的 GTCRN 模型，插件没装或版本太旧时自动失效（默认关） */
+    val aiDenoise: Boolean = false,
     /** 允许 AI 拍照：开了 tools/list 里才会出现拍照工具 */
     val allowPhoto: Boolean = false,
     /**

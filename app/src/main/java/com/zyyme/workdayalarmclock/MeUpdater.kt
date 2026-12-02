@@ -31,6 +31,13 @@ object MeUpdater {
 
     /** 语音唤醒插件：单独一个 release，tag 固定为 voicewake */
     const val PLUGIN_PKG = "com.zyyme.workdayalarmclock.voicewake"
+
+    /**
+     * 唤醒插件的最低 versionCode。插件每次加功能都把这个数字抬到新的 versionCode，
+     * 低于它的插件一律按「没装」处理，逼用户更新——老插件缺新接口、缺模型，
+     * 放过它只会在运行时炸出更难查的问题（AbstractMethodError / 模型找不到）。
+     */
+    const val PLUGIN_MIN_VERSION_CODE = 3
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
         "https://api.github.com/repos/$REPO/releases/tags/$PLUGIN_RELEASE_TAG"
@@ -261,7 +268,17 @@ object MeUpdater {
         null
     }
 
-    fun isPluginInstalled(context: Context): Boolean = pluginVersionName(context) != null
+    /** 已安装插件的 versionCode，没装返回 -1 */
+    fun pluginVersionCode(context: Context): Int = try {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(PLUGIN_PKG, 0).versionCode
+    } catch (e: Exception) {
+        -1
+    }
+
+    /** 装了但版本低于 [PLUGIN_MIN_VERSION_CODE] 也算没装，否则宿主会用到插件里没有的能力 */
+    fun isPluginInstalled(context: Context): Boolean =
+        pluginVersionCode(context) >= PLUGIN_MIN_VERSION_CODE
 
     private fun doUpdate(context: Context, silent: Boolean = false) {
         val currentVersion = versionName(context)

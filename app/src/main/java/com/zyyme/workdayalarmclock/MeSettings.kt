@@ -122,6 +122,10 @@ object MeSettings {
     const val KEY_XIAOZHI_PAUSE_MEDIA = "xiaozhi_pause_media"
     // 小智麦克风降噪
     const val KEY_XIAOZHI_MIC_DENOISE = "xiaozhi_mic_denoise"
+    // 小智自动增益（上行响度均衡）
+    const val KEY_XIAOZHI_AUTO_GAIN = "xiaozhi_auto_gain"
+    // 小智 AI降噪（插件里的 GTCRN 模型）
+    const val KEY_XIAOZHI_AI_DENOISE = "xiaozhi_ai_denoise"
     // 小智允许拍照
     const val KEY_XIAOZHI_ALLOW_PHOTO = "xiaozhi_allow_photo"
     // 小智语音唤醒
@@ -157,7 +161,8 @@ object MeSettings {
         KEY_DESK_MASK, KEY_DESK_LIGHT_TEXT, KEY_DESK_KEEP_SCREEN_ON,
         KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
-        KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE
+        KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
+        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE
     )
 
     private val INT_KEYS = setOf(
@@ -567,6 +572,26 @@ object MeSettings {
 
     fun setXiaozhiMicDenoise(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_XIAOZHI_MIC_DENOISE, enabled)
+
+    /**
+     * 自动增益：裸麦在多数设备上不给增益，电平能低到 -40dBFS，同一台机器换条链路能差 30dB。
+     * 开了就按**说话段的响度**做慢速补偿，把上行电平拉到统一目标（默认开）。
+     */
+    fun isXiaozhiAutoGain(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_XIAOZHI_AUTO_GAIN, true)
+
+    fun setXiaozhiAutoGain(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_XIAOZHI_AUTO_GAIN, enabled)
+
+    /**
+     * AI 降噪：调唤醒插件里的 GTCRN 模型把背景噪声压下去（默认关）。
+     * 模型和 so 都在插件里，所以插件没装或者版本太旧时这个开关打不开。
+     */
+    fun isXiaozhiAiDenoise(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_XIAOZHI_AI_DENOISE, false)
+
+    fun setXiaozhiAiDenoise(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_XIAOZHI_AI_DENOISE, enabled)
 
     /** 允许 AI 拍照：开了小智的工具列表里才会出现拍照工具（默认关） */
     fun isXiaozhiAllowPhoto(context: Context): Boolean =
