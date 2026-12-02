@@ -275,7 +275,7 @@ object XiaozhiAssistant {
     fun onPipeCommand(argument: String) {
         val hint = argument.trim()
         if (!start(hint.ifEmpty { null })) {
-            log("收到管道唤醒但模块未就绪")
+            log("请先启用小智AI")
         }
     }
 
