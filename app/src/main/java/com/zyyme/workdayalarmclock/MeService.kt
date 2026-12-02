@@ -1711,13 +1711,25 @@ class MeService : Service() {
             } else if (s == "STARTAP") {
                 startAp()
             } else if (s.startsWith("MESETTING ")) {
-                // Go 写Android端设置：MESETTING <key> <value>
+                // MESETTING <key>        读当前值到日志
+                // MESETTING <key> <值>   写入；值为 null 时删除，恢复默认
                 val rest = s.substring(10)
                 val sep = rest.indexOf(' ')
-                if (sep > 0) {
+                if (sep <= 0) {
+                    val key = rest.trim()
+                    if (key.isNotEmpty()) {
+                        print2LogView("$key=${MeSettings.getRaw(this, key) ?: "null"}")
+                    }
+                } else {
                     val key = rest.substring(0, sep)
-                    val value = rest.substring(sep + 1)
-                    if (MeSettings.setRaw(this, key, value)) {
+                    val value = rest.substring(sep + 1).trim()
+                    if (value == "null") {
+                        if (MeSettings.removeRaw(this, key)) {
+                            print2LogView("已恢复默认 $key")
+                        } else {
+                            print2LogView("未删除（未知键）: $key")
+                        }
+                    } else if (MeSettings.setRaw(this, key, value)) {
                         print2LogView("已保存设置 $key=$value")
                     } else {
                         print2LogView("设置未写入（未知键或值类型不对）: $key=$value")

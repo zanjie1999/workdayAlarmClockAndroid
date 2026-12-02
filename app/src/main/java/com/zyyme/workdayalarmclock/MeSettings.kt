@@ -1,7 +1,9 @@
 package com.zyyme.workdayalarmclock
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.appcompat.app.AppCompatDelegate
 import org.json.JSONObject
 
@@ -12,68 +14,131 @@ import org.json.JSONObject
 object MeSettings {
     private const val PREFS_NAME = "me_settings"
 
+    // 开机不启动
     const val KEY_DISABLE = "disable"
+    // 无屏设备模式
     const val KEY_NO_SCREEN = "no_screen"
+    // 时钟模式
     const val KEY_CLOCK = "clock"
+    // 使用大屏时钟
     const val KEY_DESK_CLOCK = "desk_clock"
+    // 时钟不显示秒
     const val KEY_TSS = "tss"
+    // 24小时制
     const val KEY_T24 = "t24"
+    // 时钟亮色主题
     const val KEY_WHITE = "white"
+    // 显示歌词
     const val KEY_LYRICS = "lyrics"
+    // 锁定横屏
     const val KEY_LANDSCAPE = "landscape"
+    // 强制竖屏布局
     const val KEY_VERTICAL = "vertical"
+    // 强制圆屏布局
     const val KEY_ROUND = "round"
-    /** 吧唧模式：只显示壁纸，点一下才出时间/播放界面 */
+    // 吧唧模式
     const val KEY_BADGE_MODE = "badge_mode"
+    // 开机开热点（辅助功能）
     const val KEY_AP = "ap"
+    // 自动回到时钟
     const val KEY_AUTO_BACK_CLOCK = "auto_back_clock"
+    // 通知转发地址
     const val KEY_NOTIFICATION_FORWARD_URL = "notification_forward_url"
+    // 仅息屏时转发通知
     const val KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY = "notification_forward_screen_off_only"
+    // 通知转发黑名单（逗号分隔）
     const val KEY_NOTIFICATION_FORWARD_BLACKLIST = "notification_forward_blacklist"
+    // 待办接口地址
     const val KEY_TODO_URL = "todo_url"
+    // 按键绑定（Json看README）
     const val KEY_KEY_BINDINGS = "key_bindings"
+    // IP摄像头
     const val KEY_CAMERA_SERVER = "camera_server"
+    // 作为电脑音箱
     const val KEY_COMPUTER_SPEAKER = "computer_speaker"
+    // 摄像头密码
     const val KEY_CAMERA_PASSWORD = "camera_password"
+    // 摄像头自动亮度
     const val KEY_CAMERA_AUTO_BRIGHTNESS = "camera_auto_brightness"
+    // 档位0系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_0 = "camera_brightness_0"
+    // 档位1系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_1 = "camera_brightness_1"
+    // 档位2系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_2 = "camera_brightness_2"
+    // 档位3系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_3 = "camera_brightness_3"
+    // 档位4系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_4 = "camera_brightness_4"
+    // 档位0关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN = "camera_close_screen"
+    // 档位1关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN_LEVEL_1 = "camera_close_screen_level_1"
+    // 保持亮屏时仍关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON = "camera_close_screen_keep_screen_on"
+    // 自动亮屏档位（0-4，0不开）
     const val KEY_CAMERA_AUTO_WAKE_LEVEL = "camera_auto_wake_level"
+    // 自动亮度调节间隔
     const val KEY_CAMERA_BRIGHTNESS_INTERVAL = "camera_brightness_interval"
+    // 人脸识别
     const val KEY_CAMERA_FACE_WAKE = "camera_face_wake"
+    // 大屏时钟遮罩
     const val KEY_DESK_MASK = "desk_mask"
+    // 大屏时钟文字白色
     const val KEY_DESK_LIGHT_TEXT = "desk_light_text"
+    // 时钟常亮
     const val KEY_DESK_KEEP_SCREEN_ON = "desk_keep_screen_on"
+    // 大屏时钟左上角内容（0-5）
     const val KEY_DESK_SLOT_TOP_LEFT = "desk_slot_top_left"
+    // 大屏时钟右上角内容
     const val KEY_DESK_SLOT_TOP_RIGHT = "desk_slot_top_right"
+    // 大屏时钟左下角内容
     const val KEY_DESK_SLOT_BOTTOM_LEFT = "desk_slot_bottom_left"
+    // 大屏时钟右下角内容
     const val KEY_DESK_SLOT_BOTTOM_RIGHT = "desk_slot_bottom_right"
+    // 大屏时钟歌词位置（0-1）
     const val KEY_DESK_LYRICS_POSITION = "desk_lyrics_position"
 
-    // 小智AI 语音对话
+
+    // 小智AI总开关
     const val KEY_XIAOZHI = "xiaozhi"
+    // 小智OTA地址
     const val KEY_XIAOZHI_OTA_URL = "xiaozhi_ota_url"
+    // 小智WebSocket地址
     const val KEY_XIAOZHI_WS_URL = "xiaozhi_ws_url"
+    // 小智Token
     const val KEY_XIAOZHI_TOKEN = "xiaozhi_token"
+    // 小智设备MAC
     const val KEY_XIAOZHI_DEVICE_MAC = "xiaozhi_device_mac"
+    // 小智Client ID
     const val KEY_XIAOZHI_CLIENT_ID = "xiaozhi_client_id"
+    // 小智模式（auto）
     const val KEY_XIAOZHI_MODE = "xiaozhi_mode"
+    // 小智自动继续对话
     const val KEY_XIAOZHI_AUTO_CONTINUE = "xiaozhi_auto_continue"
+    // 小智静默超时（秒）
     const val KEY_XIAOZHI_SILENCE_TIMEOUT = "xiaozhi_silence_timeout"
+    // 小智对话时暂停音乐
     const val KEY_XIAOZHI_PAUSE_MEDIA = "xiaozhi_pause_media"
+    // 小智麦克风降噪
     const val KEY_XIAOZHI_MIC_DENOISE = "xiaozhi_mic_denoise"
+    // 小智允许拍照
     const val KEY_XIAOZHI_ALLOW_PHOTO = "xiaozhi_allow_photo"
+    // 小智语音唤醒
     const val KEY_XIAOZHI_VOICEWAKE = "xiaozhi_voicewake"
+    // 小智说话打断
     const val KEY_XIAOZHI_TALK_INTERRUPT = "xiaozhi_talk_interrupt"
+    // 小智唤醒词（多行）
     const val KEY_XIAOZHI_WAKE_KEYWORDS = "xiaozhi_wake_keywords"
+    // 小智唤醒阈值（越小越灵敏 0-1小数）
     const val KEY_XIAOZHI_WAKE_THRESHOLD = "xiaozhi_wake_threshold"
+    // 待机监听唤醒词时降噪
     const val KEY_XIAOZHI_WAKE_DENOISE = "xiaozhi_wake_denoise"
+
+    // 开机启动应用列表，实际存在 app_list 里，值是逗号分隔的包名
+    const val VIRTUAL_KEY_STARTUP_APPS = "startup_apps"
+    // 作为桌面，实际是 HomeLauncherAlias 组件的 enabled 状态
+    const val VIRTUAL_KEY_HOME_LAUNCHER = "home_launcher"
 
     const val DEFAULT_XIAOZHI_OTA_URL = "https://api.tenclass.net/xiaozhi/ota/"
     const val DEFAULT_XIAOZHI_WS_URL = "wss://api.tenclass.net/xiaozhi/v1/"
@@ -113,9 +178,7 @@ object MeSettings {
         KEY_XIAOZHI_WAKE_KEYWORDS
     )
 
-    private val STRING_SET_KEYS = setOf(
-        KEY_NOTIFICATION_FORWARD_BLACKLIST
-    )
+    private val STRING_SET_KEYS = setOf(KEY_NOTIFICATION_FORWARD_BLACKLIST)
 
     private fun preferences(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -191,20 +254,52 @@ object MeSettings {
         preferences(context).edit().putString(key, value).apply()
     }
 
+    private fun parseBoolean(value: String): Boolean? = when (value.lowercase()) {
+        "1", "true", "on", "yes" -> true
+        "0", "false", "off", "no" -> false
+        else -> null
+    }
+
+    /** 虚拟键 home_launcher 对应的组件，manifest 里默认 enabled=false */
+    private fun homeLauncherComponent(context: Context) =
+        ComponentName(context.packageName, context.packageName + ".HomeLauncherAlias")
+
+    private fun isHomeLauncherEnabled(context: Context): Boolean =
+        context.packageManager.getComponentEnabledSetting(homeLauncherComponent(context)) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+    private fun setHomeLauncherEnabled(context: Context, enabled: Boolean) {
+        context.packageManager.setComponentEnabledSetting(
+            homeLauncherComponent(context),
+            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
+        )
+    }
+
     /**
-     * Go 侧 MESETTING 命令的通用写入：按既有类型落盘，不重载界面。
-     * 值为空字符串时移除该键（恢复默认）。
-     * 返回 false 表示键不在白名单里，或值转不成该键的类型。
+     * Go 侧 MESETTING 命令的写入：按既有类型落盘，不重载界面。
+     * 虚拟键 startup_apps / home_launcher 走各自的实际存储。
+     * 返回 false 表示键未知，或值转不成该键的类型。
      */
     fun setRaw(context: Context, key: String, value: String): Boolean {
         val v = value.trim()
+        when (key) {
+            VIRTUAL_KEY_STARTUP_APPS -> {
+                // 逗号分隔的包名，和「开机启动」界面共用 app_list 里那份数据
+                val packages = v.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                StartupAppHelper.setStartupAppPackageNames(context, packages)
+                return true
+            }
+            VIRTUAL_KEY_HOME_LAUNCHER -> {
+                val enabled = parseBoolean(v) ?: return false
+                setHomeLauncherEnabled(context, enabled)
+                return true
+            }
+        }
         return when (key) {
             in BOOLEAN_KEYS -> {
-                val enabled = when (v.lowercase()) {
-                    "1", "true", "on", "yes" -> true
-                    "0", "false", "off", "no" -> false
-                    else -> return false
-                }
+                val enabled = parseBoolean(v) ?: return false
                 setEnabled(context, key, enabled)
                 true
             }
@@ -233,6 +328,56 @@ object MeSettings {
             }
             else -> false
         }
+    }
+
+    /**
+     * 读当前值，给 MESETTING <key>（不带值）用。
+     * 从没写过的键返回 null；集合用逗号拼接。
+     */
+    fun getRaw(context: Context, key: String): String? {
+        when (key) {
+            VIRTUAL_KEY_STARTUP_APPS ->
+                return StartupAppHelper.getStartupAppPackageNames(context)
+                    .joinToString(",").ifEmpty { null }
+            VIRTUAL_KEY_HOME_LAUNCHER ->
+                return isHomeLauncherEnabled(context).toString()
+        }
+        val prefs = preferences(context)
+        if (!prefs.contains(key)) return null
+        return when (key) {
+            in BOOLEAN_KEYS -> prefs.getBoolean(key, false).toString()
+            in INT_KEYS -> prefs.getInt(key, 0).toString()
+            in FLOAT_KEYS -> prefs.getFloat(key, 0f).toString()
+            in STRING_SET_KEYS -> prefs.getStringSet(key, emptySet())
+                ?.sorted()?.joinToString(",")
+            in STRING_KEYS -> prefs.getString(key, null)
+            else -> null
+        }
+    }
+
+    /**
+     * 恢复默认：删掉 me_settings 里的键，读取时就会回到代码里的默认值。
+     * 虚拟键分别清空 app_list / 关闭 HomeLauncherAlias。
+     * 返回 false 表示键未知。
+     */
+    fun removeRaw(context: Context, key: String): Boolean {
+        when (key) {
+            VIRTUAL_KEY_STARTUP_APPS -> {
+                StartupAppHelper.setStartupAppPackageNames(context, emptyList())
+                return true
+            }
+            VIRTUAL_KEY_HOME_LAUNCHER -> {
+                setHomeLauncherEnabled(context, false)
+                return true
+            }
+        }
+        if (key !in BOOLEAN_KEYS && key !in INT_KEYS && key !in FLOAT_KEYS &&
+            key !in STRING_KEYS && key !in STRING_SET_KEYS
+        ) {
+            return false
+        }
+        preferences(context).edit().remove(key).apply()
+        return true
     }
 
     fun createClockIntent(context: Context): Intent {
