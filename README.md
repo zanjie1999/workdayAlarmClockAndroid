@@ -371,6 +371,30 @@ adb shell settings put global wifi_suspend_optimizations_enabled 0
 逆向了电机控制，于是成了带视频的遥控车？  
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/4a8af440-5a05-4562-ae04-7498172416c0" />
 
+### 如果设备无法投屏，又没有屏幕，如何修改Android中的设置
+首先打开一个adb shell  
+```
+logcat | grep logView
+```
+这样可以看到控制台输出的日志  
+
+然后打开我们的设置源码：[MeSettings.kt](https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/app/src/main/java/com/zyyme/workdayalarmclock/MeSettings.kt)  
+看到那一大堆KEY_开头的常量对应的值了吗，他们就是设置的key  
+这时候你只需要访问web控制台的指定路径，即可进行设置  
+举个例子，我的控制台访问地址是 `http://192.168.1.152:8080/` ，我想打开小智，  
+也就是说我要将 `xiaozhi` 设置成 `true`（开），这时候只需要访问  
+```
+http://192.168.1.152:8080/echo?msg=MESETTING xiaozhi true
+```
+值"1", "true", "on", "yes"都可以代表开  
+值"0", "false", "off", "no"都可以代表关  
+
+其中按键绑定功能存储的是json字符串，你可以将下面这段删掉你不需绑定的按键的key，并修改键值（按下按键，可以在控制台输出中看到）
+```
+MESETTING key_bindings {"multi_click":126,"ai_wake":127,"stop":86,"play_pause":85,"volume_up":24,"volume_down":25,"previous":88,"next":87}
+```
+
+改完设置后重启一次确保设置生效，小智在访问 `/ai` 唤醒后可以在控制台看到激活码
 
 ### 协议 咩License
 使用此项目视为您已阅读并同意遵守 [此LICENSE](https://github.com/zanjie1999/LICENSE)   
