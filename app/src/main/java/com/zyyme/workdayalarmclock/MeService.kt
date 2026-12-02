@@ -1710,6 +1710,19 @@ class MeService : Service() {
                 Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot"))
             } else if (s == "STARTAP") {
                 startAp()
+            } else if (s.startsWith("MESETTING ")) {
+                // Go 写Android端设置：MESETTING <key> <value>
+                val rest = s.substring(10)
+                val sep = rest.indexOf(' ')
+                if (sep > 0) {
+                    val key = rest.substring(0, sep)
+                    val value = rest.substring(sep + 1)
+                    if (MeSettings.setRaw(this, key, value)) {
+                        print2LogView("已保存设置 $key=$value")
+                    } else {
+                        print2LogView("设置未写入（未知键或值类型不对）: $key=$value")
+                    }
+                }
             } else if (s == "HASUPDATE") {
                 // go检测到有新版本，在菜单里「立即更新」的显示
                 MeUpdater.onHasUpdate()

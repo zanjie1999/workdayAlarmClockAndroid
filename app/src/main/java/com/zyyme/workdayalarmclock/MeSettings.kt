@@ -80,6 +80,43 @@ object MeSettings {
     const val DEFAULT_XIAOZHI_MODE = "auto"
     const val DEFAULT_XIAOZHI_SILENCE_TIMEOUT = 8
 
+
+    // 每次增加设置项目，都需要维护下面这几个类型KEYS
+    private val BOOLEAN_KEYS = setOf(
+        KEY_DISABLE, KEY_NO_SCREEN, KEY_CLOCK, KEY_DESK_CLOCK, KEY_TSS, KEY_T24,
+        KEY_WHITE, KEY_LYRICS, KEY_LANDSCAPE, KEY_VERTICAL, KEY_ROUND, KEY_BADGE_MODE,
+        KEY_AP, KEY_AUTO_BACK_CLOCK, KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY,
+        KEY_CAMERA_SERVER, KEY_COMPUTER_SPEAKER, KEY_CAMERA_AUTO_BRIGHTNESS,
+        KEY_CAMERA_CLOSE_SCREEN, KEY_CAMERA_CLOSE_SCREEN_LEVEL_1,
+        KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON, KEY_CAMERA_FACE_WAKE,
+        KEY_DESK_MASK, KEY_DESK_LIGHT_TEXT, KEY_DESK_KEEP_SCREEN_ON,
+        KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
+        KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
+        KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE
+    )
+
+    private val INT_KEYS = setOf(
+        KEY_CAMERA_BRIGHTNESS_0, KEY_CAMERA_BRIGHTNESS_1, KEY_CAMERA_BRIGHTNESS_2,
+        KEY_CAMERA_BRIGHTNESS_3, KEY_CAMERA_BRIGHTNESS_4, KEY_CAMERA_AUTO_WAKE_LEVEL,
+        KEY_DESK_LYRICS_POSITION, KEY_XIAOZHI_SILENCE_TIMEOUT,
+        KEY_DESK_SLOT_TOP_LEFT, KEY_DESK_SLOT_TOP_RIGHT,
+        KEY_DESK_SLOT_BOTTOM_LEFT, KEY_DESK_SLOT_BOTTOM_RIGHT
+    )
+
+    private val FLOAT_KEYS = setOf(KEY_XIAOZHI_WAKE_THRESHOLD)
+
+    private val STRING_KEYS = setOf(
+        KEY_NOTIFICATION_FORWARD_URL, KEY_TODO_URL, KEY_KEY_BINDINGS,
+        KEY_CAMERA_PASSWORD, KEY_CAMERA_BRIGHTNESS_INTERVAL,
+        KEY_XIAOZHI_OTA_URL, KEY_XIAOZHI_WS_URL, KEY_XIAOZHI_TOKEN,
+        KEY_XIAOZHI_DEVICE_MAC, KEY_XIAOZHI_CLIENT_ID, KEY_XIAOZHI_MODE,
+        KEY_XIAOZHI_WAKE_KEYWORDS
+    )
+
+    private val STRING_SET_KEYS = setOf(
+        KEY_NOTIFICATION_FORWARD_BLACKLIST
+    )
+
     private fun preferences(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -152,6 +189,50 @@ object MeSettings {
 
     fun setString(context: Context, key: String, value: String) {
         preferences(context).edit().putString(key, value).apply()
+    }
+
+    /**
+     * Go 侧 MESETTING 命令的通用写入：按既有类型落盘，不重载界面。
+     * 值为空字符串时移除该键（恢复默认）。
+     * 返回 false 表示键不在白名单里，或值转不成该键的类型。
+     */
+    fun setRaw(context: Context, key: String, value: String): Boolean {
+        val v = value.trim()
+        return when (key) {
+            in BOOLEAN_KEYS -> {
+                val enabled = when (v.lowercase()) {
+                    "1", "true", "on", "yes" -> true
+                    "0", "false", "off", "no" -> false
+                    else -> return false
+                }
+                setEnabled(context, key, enabled)
+                true
+            }
+            in INT_KEYS -> {
+                val intValue = v.toIntOrNull() ?: return false
+                setInt(context, key, intValue)
+                true
+            }
+            in FLOAT_KEYS -> {
+                val floatValue = v.toFloatOrNull() ?: return false
+                preferences(context).edit().putFloat(key, floatValue).apply()
+                true
+            }
+            in STRING_SET_KEYS -> {
+                val items = v.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                val editor = preferences(context).edit()
+                if (items.isEmpty()) editor.remove(key) else editor.putStringSet(key, items)
+                editor.apply()
+                true
+            }
+            in STRING_KEYS -> {
+                val editor = preferences(context).edit()
+                if (v.isEmpty()) editor.remove(key) else editor.putString(key, v)
+                editor.apply()
+                true
+            }
+            else -> false
+        }
     }
 
     fun createClockIntent(context: Context): Intent {
