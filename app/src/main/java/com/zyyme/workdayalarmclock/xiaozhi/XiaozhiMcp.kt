@@ -67,9 +67,10 @@ object XiaozhiMcp {
 删除前先用alarmlist查一下，类型要和已有闹钟对得上才删"""
 
     /** 设备状态工具说明 */
-    private const val STATUS_DESCRIPTION = """查询本机的实时状态，用户问电量、有没有在充电、音量多大、IP地址是多少、屏幕亮没亮、亮度几档、还剩多少存储和内存、现在几点几分几号星期几时都用它。
-不需要参数，返回一行json，例如 {"battery":87,"charging":true,"volume":40,"screen":"on","brightness":3,"ip":"192.168.1.23","storageFreeMB":1024,"memFreeMB":210,"time":"2026-11-17 03:04 周二","playing":false,"version":"1.4.2"}
-电量或音量读不到时对应字段是 -1"""
+    private const val STATUS_DESCRIPTION = """查询本机的实时状态，用户问电量、有没有在充电、音量多大、IP地址是多少、屏幕亮没亮、亮度几档、还剩多少存储和内存、CPU忙不忙/几核/最高主频、现在几点几分几号星期几时都用它。
+不需要参数，返回一行json，例如 {"battery":87,"charging":true,"volume":40,"screen":"on","brightness":3,"ip":"192.168.1.23","storageFreeMB":1024,"memFreeMB":210,"cpuCores":8,"cpuLoadPercent":37,"cpuMaxFreqMHz":2840,"time":"2026-11-17 03:04 周二","playing":false,"version":"1.4.2"}
+cpuLoadPercent 是最近一秒的CPU占用百分比（0~100），cpuCores 是核心数，cpuMaxFreqMHz 是最高主频（MHz），version是当前App版本号
+电量、音量、CPU 相关读不到时对应字段是 -1"""
 
     /** 拍照工具说明 */
     private const val PHOTO_DESCRIPTION = """用本机摄像头拍一张当前画面。用户问「你看到什么」「我手上拿的是什么」「前面有人吗」这类需要看画面的问题时用它。

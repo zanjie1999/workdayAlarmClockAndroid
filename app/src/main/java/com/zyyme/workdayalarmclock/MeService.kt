@@ -46,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.PrintWriter
@@ -171,6 +172,11 @@ class MeService : Service() {
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
         private const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 1000L
+        /** CPU 占用率采样间隔：MCP 调用是偶发的，后台每秒采一次取"最近一秒" */
+        private const val CPU_SAMPLE_INTERVAL_MS = 1000L
+
+        /** 读主频的 sysfs 节点，按顺序试：硬件上限优先，没有再用当前策略上限 */
+        private val CPU_FREQ_NODES = arrayOf("cpuinfo_max_freq", "scaling_max_freq")
         private const val WEATHER_UPDATE_INTERVAL_MS = 60L * 60L * 1000L
         /** 界面恢复时补 wake 的最小间隔 */
         private const val NEXT_WAKE_REFRESH_INTERVAL_MS = 60L * 1000L
@@ -423,6 +429,7 @@ class MeService : Service() {
         }
         me = this
         applyFirstLaunchModeDefaults()
+        startCpuSampling()
 
         // 初始化音频服务
         meMediaPlaybackManager = MeMediaPlaybackManager(this)
@@ -992,12 +999,160 @@ class MeService : Service() {
             info.availMem / 1048576L
         } catch (e: Exception) { -1L })
 
+        json.put("cpuCores", cpuCores())
+        json.put("cpuLoadPercent", cpuLoadPercent)
+        json.put("cpuMaxFreqMHz", cpuMaxFreq())
+
         json.put("playing", isMediaPlaying())
         json.put("version", try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
         } catch (e: Exception) { "1.0" })
 
         return json.toString()
+    }
+
+    // ---------------- CPU 状态（MCP 设备状态用） ----------------
+
+    private val cpuSampleHandler = Handler(Looper.getMainLooper())
+
+    /** 最近一秒的 CPU 占用率（0~100），读不到是 -1 */
+    @Volatile
+    private var cpuLoadPercent = -1
+
+    private var cpuSampleLastTotal = 0L
+    private var cpuSampleLastBusy = 0L
+    private var cpuCoresCache = -1
+    private var cpuMaxFreqCache = -1
+
+    private val cpuSampleRunnable = object : Runnable {
+        override fun run() {
+            sampleCpuLoad()
+            cpuSampleHandler.postDelayed(this, CPU_SAMPLE_INTERVAL_MS)
+        }
+    }
+
+    /** 服务起来后调一次；重复调用只是重排定时器，不会多起一条 */
+    private fun startCpuSampling() {
+        cpuSampleHandler.removeCallbacks(cpuSampleRunnable)
+        // 先读一次当基线，下一秒才有差值可算
+        sampleCpuLoad()
+        cpuSampleHandler.postDelayed(cpuSampleRunnable, CPU_SAMPLE_INTERVAL_MS)
+    }
+
+    /** 读 /proc/stat 算占用率；个别 ROM 不让读就退回 /proc/loadavg 的 1 分钟平均 */
+    private fun sampleCpuLoad() {
+        val times = readCpuTimes()
+        if (times == null) {
+            cpuLoadPercent = readLoadAvgPercent()
+            return
+        }
+        val total = times[0]
+        val busy = times[1]
+        val lastTotal = cpuSampleLastTotal
+        val lastBusy = cpuSampleLastBusy
+        cpuSampleLastTotal = total
+        cpuSampleLastBusy = busy
+        if (lastTotal > 0 && total > lastTotal) {
+            cpuLoadPercent = ((busy - lastBusy) * 100 / (total - lastTotal)).toInt().coerceIn(0, 100)
+        }
+    }
+
+    /**
+     * /proc/stat 第一行 → [总时间, 忙时间]，单位是内核 jiffies，只看差值。
+     * 只取到第 8 列（steal），guest/guest_nice 已经算在 user/nice 里，再加会重复。
+     */
+    private fun readCpuTimes(): LongArray? {
+        return try {
+            val line = BufferedReader(FileReader("/proc/stat")).use { it.readLine() } ?: return null
+            val parts = line.trim().split(' ').filter { it.isNotEmpty() }
+            if (parts.size < 5 || parts[0] != "cpu") return null
+            var total = 0L
+            var idle = 0L
+            for (i in 1 until minOf(parts.size, 9)) {
+                val value = parts[i].toLongOrNull() ?: continue
+                total += value
+                // idle + iowait 算空闲
+                if (i == 3 || i == 4) idle += value
+            }
+            if (total <= 0) null else longArrayOf(total, total - idle)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** /proc/loadavg 的 1 分钟平均按核数折算成百分比，读不到 -1 */
+    private fun readLoadAvgPercent(): Int {
+        return try {
+            val text = BufferedReader(FileReader("/proc/loadavg")).use { it.readLine() } ?: return -1
+            val load = text.trim().split(' ').firstOrNull()?.toDoubleOrNull() ?: return -1
+            val cores = cpuCores()
+            if (cores <= 0) -1 else (load * 100 / cores).toInt().coerceIn(0, 100)
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    /** 物理核数：/sys/devices/system/cpu/present，读不到退 availableProcessors */
+    private fun cpuCores(): Int {
+        if (cpuCoresCache > 0) return cpuCoresCache
+        var cores = -1
+        try {
+            cores = parseCpuList(File("/sys/devices/system/cpu/present").readText().trim())
+        } catch (e: Exception) {
+        }
+        if (cores <= 0) cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        cpuCoresCache = cores
+        return cores
+    }
+
+    /** "0-3" → 4，"0-1,4-5" → 4，"0" → 1；解析不出来给 -1 */
+    private fun parseCpuList(raw: String): Int {
+        if (raw.isEmpty()) return -1
+        var count = 0
+        for (part in raw.split(',')) {
+            val range = part.trim()
+            if (range.isEmpty()) continue
+            val dash = range.indexOf('-')
+            if (dash < 0) {
+                if (range.toIntOrNull() == null) return -1
+                count++
+            } else {
+                val from = range.substring(0, dash).trim().toIntOrNull() ?: return -1
+                val to = range.substring(dash + 1).trim().toIntOrNull() ?: return -1
+                if (to < from) return -1
+                count += to - from + 1
+            }
+        }
+        return if (count > 0) count else -1
+    }
+
+    /**
+     * 最高主频（MHz）：直接读最后一个核的 cpuinfo_max_freq。
+     * 大小核的编号是"小核在前、大核在后"，最后一个就是最大核；
+     * 那个节点读不到（个别 ROM 藏了 cpufreq）再往前一个个试，全都没有给 -1。
+     */
+    private fun cpuMaxFreq(): Int {
+        if (cpuMaxFreqCache > 0) return cpuMaxFreqCache
+        val cores = cpuCores()
+        if (cores <= 0) return -1
+        for (index in cores - 1 downTo 0) {
+            for (node in CPU_FREQ_NODES) {
+                val khz = readNumberFile("/sys/devices/system/cpu/cpu$index/cpufreq/$node")
+                if (khz > 0) {
+                    cpuMaxFreqCache = (khz / 1000).toInt()
+                    return cpuMaxFreqCache
+                }
+            }
+        }
+        return -1
+    }
+
+    private fun readNumberFile(path: String): Long {
+        return try {
+            File(path).readText().trim().toLong()
+        } catch (e: Exception) {
+            0L
+        }
     }
 
     /**
@@ -1298,6 +1453,7 @@ class MeService : Service() {
     }
 
     override fun onDestroy() {
+        cpuSampleHandler.removeCallbacks(cpuSampleRunnable)
         XiaozhiAssistant.shutdown()
         stopMediaTrackLongPress()
         stopMediaPlayLongPress()
@@ -1603,6 +1759,9 @@ class MeService : Service() {
                 // 移动进度条的默认值
                 val seek = s.substring(6)
                 defaultSeek = seek.toInt()
+            } else if (s == "SYSINFO") {
+                // 输出系统信息
+                print2LogView(deviceStatusJson())
             } else if (s == "STOP") {
                 print2LogView("停止播放")
                 stopPlayback()
