@@ -1729,7 +1729,7 @@ class MeService : Service() {
                         } else {
                             print2LogView("未删除（未知键）: $key")
                         }
-                    } else if (MeSettings.setRaw(this, key, value)) {
+                    } else if (MeSettings.setRaw(this, key, value.replace("\\n", "\n"))) {
                         print2LogView("已保存设置 $key=$value")
                     } else {
                         print2LogView("设置未写入（未知键或值类型不对）: $key=$value")
