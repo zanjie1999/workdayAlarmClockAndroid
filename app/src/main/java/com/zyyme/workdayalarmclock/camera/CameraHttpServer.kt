@@ -237,6 +237,11 @@ internal class CameraHttpServer(
                 meAmpeWheelCtrl.handle(socket, request.method, request.uri)
                 return
             }
+            if (path?.let { "/sysinfo" == it } == true) {
+                writeSysInfo(socket)
+                return
+            }
+            // 上面是无验证的，下面是有验证的
             if (!cameraEnabled()) {
                 writeEmptyResponse(socket, 404, "Not Found")
                 return
@@ -255,10 +260,6 @@ internal class CameraHttpServer(
             }
             if (path?.let { isBrightnessRoute(it) } == true) {
                 writeBrightness(socket)
-                return
-            }
-            if (path?.let { isSysInfoRoute(it) } == true) {
-                writeSysInfo(socket)
                 return
             }
             if (path?.let { isAacRoute(it) } == true) {
@@ -771,11 +772,6 @@ internal class CameraHttpServer(
     private fun isAacRoute(path: String): Boolean {
         val prefix = if (password.isEmpty()) "" else "/$password"
         return path == "$prefix/aac"
-    }
-
-    private fun isSysInfoRoute(path: String): Boolean {
-        val prefix = if (password.isEmpty()) "" else "/$password"
-        return path == "$prefix/sysinfo"
     }
 
     private fun print2LogView(s: String) {

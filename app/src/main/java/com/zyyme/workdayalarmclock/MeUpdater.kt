@@ -37,7 +37,7 @@ object MeUpdater {
      * 低于它的插件一律按「没装」处理，逼用户更新——老插件缺新接口、缺模型，
      * 放过它只会在运行时炸出更难查的问题（AbstractMethodError / 模型找不到）。
      */
-    const val PLUGIN_MIN_VERSION_CODE = 3
+    const val PLUGIN_MIN_VERSION_CODE = 4
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
         "https://api.github.com/repos/$REPO/releases/tags/$PLUGIN_RELEASE_TAG"

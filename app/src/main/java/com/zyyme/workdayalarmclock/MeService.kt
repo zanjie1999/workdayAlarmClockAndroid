@@ -22,6 +22,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.DisplayMetrics
 import android.util.Log
@@ -172,8 +173,6 @@ class MeService : Service() {
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
         private const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 1000L
-        /** CPU 占用率采样间隔：MCP 调用是偶发的，后台每秒采一次取"最近一秒" */
-        private const val CPU_SAMPLE_INTERVAL_MS = 1000L
 
         /** 读主频的 sysfs 节点，按顺序试：硬件上限优先，没有再用当前策略上限 */
         private val CPU_FREQ_NODES = arrayOf("cpuinfo_max_freq", "scaling_max_freq")
@@ -429,7 +428,6 @@ class MeService : Service() {
         }
         me = this
         applyFirstLaunchModeDefaults()
-        startCpuSampling()
 
         // 初始化音频服务
         meMediaPlaybackManager = MeMediaPlaybackManager(this)
@@ -1000,6 +998,13 @@ class MeService : Service() {
         } catch (e: Exception) { -1L })
 
         json.put("cpuCores", cpuCores())
+        var cpuLoadPercent = cpuPercent()
+        if (cpuLoadPercent == -1) {
+            cpuLoadPercent = readLoadAvgPercent()
+        }
+        if (cpuLoadPercent == -1) {
+            cpuLoadPercent = cpuLoadPercent()
+        }
         json.put("cpuLoadPercent", cpuLoadPercent)
         json.put("cpuMaxFreqMHz", cpuMaxFreq())
 
@@ -1013,74 +1018,62 @@ class MeService : Service() {
 
     // ---------------- CPU 状态（MCP 设备状态用） ----------------
 
-    private val cpuSampleHandler = Handler(Looper.getMainLooper())
-
-    /** 最近一秒的 CPU 占用率（0~100），读不到是 -1 */
-    @Volatile
-    private var cpuLoadPercent = -1
-
-    private var cpuSampleLastTotal = 0L
-    private var cpuSampleLastBusy = 0L
     private var cpuCoresCache = -1
     private var cpuMaxFreqCache = -1
 
-    private val cpuSampleRunnable = object : Runnable {
-        override fun run() {
-            sampleCpuLoad()
-            cpuSampleHandler.postDelayed(this, CPU_SAMPLE_INTERVAL_MS)
+    /**
+     * 本进程的 CPU 占用率：`Process.getElapsedCpuTime()` 是进程累计 CPU 毫秒数，
+     * 只有真的有人问状态时才跑，不挂定时器。
+     */
+    private fun cpuLoadPercent(): Int {
+        val firstCpuMs = android.os.Process.getElapsedCpuTime()
+        val firstAt = SystemClock.elapsedRealtime()
+        try {
+            Thread.sleep(1000L)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return -1
         }
-    }
-
-    /** 服务起来后调一次；重复调用只是重排定时器，不会多起一条 */
-    private fun startCpuSampling() {
-        cpuSampleHandler.removeCallbacks(cpuSampleRunnable)
-        // 先读一次当基线，下一秒才有差值可算
-        sampleCpuLoad()
-        cpuSampleHandler.postDelayed(cpuSampleRunnable, CPU_SAMPLE_INTERVAL_MS)
-    }
-
-    /** 读 /proc/stat 算占用率；个别 ROM 不让读就退回 /proc/loadavg 的 1 分钟平均 */
-    private fun sampleCpuLoad() {
-        val times = readCpuTimes()
-        if (times == null) {
-            cpuLoadPercent = readLoadAvgPercent()
-            return
-        }
-        val total = times[0]
-        val busy = times[1]
-        val lastTotal = cpuSampleLastTotal
-        val lastBusy = cpuSampleLastBusy
-        cpuSampleLastTotal = total
-        cpuSampleLastBusy = busy
-        if (lastTotal > 0 && total > lastTotal) {
-            cpuLoadPercent = ((busy - lastBusy) * 100 / (total - lastTotal)).toInt().coerceIn(0, 100)
-        }
+        val secondCpuMs = android.os.Process.getElapsedCpuTime()
+        val cores = cpuCores()
+        if (cores <= 0) return -1
+        return ((secondCpuMs - firstCpuMs) * 100 / (1000L * cores)).toInt().coerceIn(0, 100)
     }
 
     /**
-     * /proc/stat 第一行 → [总时间, 忙时间]，单位是内核 jiffies，只看差值。
-     * 只取到第 8 列（steal），guest/guest_nice 已经算在 user/nice 里，再加会重复。
+     * 整机 CPU 占用  新系统可能没权限
      */
-    private fun readCpuTimes(): LongArray? {
-        return try {
-            val line = BufferedReader(FileReader("/proc/stat")).use { it.readLine() } ?: return null
-            val parts = line.trim().split(' ').filter { it.isNotEmpty() }
-            if (parts.size < 5 || parts[0] != "cpu") return null
-            var total = 0L
-            var idle = 0L
-            for (i in 1 until minOf(parts.size, 9)) {
-                val value = parts[i].toLongOrNull() ?: continue
-                total += value
-                // idle + iowait 算空闲
-                if (i == 3 || i == 4) idle += value
+    fun cpuPercent(): Int {
+        fun read(): LongArray? {
+            return try {
+                val line = BufferedReader(FileReader("/proc/stat")).use { it.readLine() } ?: return null
+                val parts = line.trim().split(' ').filter { it.isNotEmpty() }
+                // cpu user nice system idle ...
+                if (parts.size < 5) return null
+                val busy = (parts[1].toLongOrNull() ?: return null) +
+                        (parts[3].toLongOrNull() ?: return null)
+                val idle = parts[4].toLongOrNull() ?: return null
+                longArrayOf(busy, busy + idle)
+            } catch (e: Exception) {
+                null
             }
-            if (total <= 0) null else longArrayOf(total, total - idle)
-        } catch (e: Exception) {
-            null
         }
+        val first = read() ?: return -1
+        try {
+            Thread.sleep(1000L)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return -1
+        }
+        val second = read() ?: return -1
+        val total = second[1] - first[1]
+        if (total <= 0) return -1
+        return ((second[0] - first[0]) * 100 / total).toInt().coerceIn(0, 100)
     }
 
-    /** /proc/loadavg 的 1 分钟平均按核数折算成百分比，读不到 -1 */
+    /**
+     * 1分钟系统负载算的百分比
+     */
     private fun readLoadAvgPercent(): Int {
         return try {
             val text = BufferedReader(FileReader("/proc/loadavg")).use { it.readLine() } ?: return -1
@@ -1453,7 +1446,6 @@ class MeService : Service() {
     }
 
     override fun onDestroy() {
-        cpuSampleHandler.removeCallbacks(cpuSampleRunnable)
         XiaozhiAssistant.shutdown()
         stopMediaTrackLongPress()
         stopMediaPlayLongPress()
