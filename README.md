@@ -38,6 +38,8 @@ adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.w
 多击键：  
 长按停止，单击播放暂停，双击下一首，三击上一首，四击唤醒小智（如果启用了）  
 
+按键机在所有界面上都可以长按确认键打开菜单
+
 
 ### 右上角菜单
 23.0开始文件flag迁移到了app右上角的菜单里，几乎所有设置都在这里  
@@ -133,6 +135,9 @@ http://设备IP:8880/abc/avc/1/1?b=2000
 ```
 http://设备IP:8880/aac
 http://设备IP:8880/abc/aac
+# 开自动增益（响度均衡）
+http://设备IP:8880/aac?ag=1
+http://设备IP:8880/abc/aac?ag=1
 ```
 
 另外还可以强制指定分辨率档位，默认会自动根据性能选择，数字越小越清晰
@@ -203,7 +208,7 @@ http://设备IP:8880/abc/brightness
 短按显示播放控件  
 双击唤醒小智（如果开启了）  
 长按熄屏（如果给了设备管理员权限）  
-上划显示菜单
+上划显示菜单，也可以长按方向键确认键或回车键打开，打开后可用方向键移动、确认键或回车键选择  
 
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/a3f69300-36c5-4261-a315-b4e761aa439b" />
 

@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Process
+import com.zyyme.workdayalarmclock.xiaozhi.AutoGain
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -25,7 +26,12 @@ internal data class AacStreamConfig(
 
 @SuppressLint("MissingPermission")
 internal class AacAudioPipeline(
-    private val log: (String) -> Unit
+    private val log: (String) -> Unit,
+    /**
+     * 自动增益（上行响度均衡）：录音后、编码前过一遍 [AutoGain]。
+     * 由 `/aac?ag=...` 决定（网页上那个「自动增益」勾选框），复用已有管线时后连的请求说了算。
+     */
+    @Volatile var autoGain: Boolean = false
 ) {
     companion object {
         private const val SAMPLE_RATE = 44_100
@@ -34,6 +40,12 @@ internal class AacAudioPipeline(
         private const val AAC_SAMPLES_PER_FRAME = 1_024
         private const val BYTES_PER_SAMPLE = 2
         private const val MAX_INPUT_SIZE = 16_384
+
+        /**
+         * 自动增益按 20ms 一帧切：[AutoGain] 里"每帧最多升/降多少 dB"就是按 20ms 定的，
+         * 一次 read（45~90ms）整段喂进去会让增益慢好几倍。
+         */
+        private const val GAIN_FRAME_SAMPLES = SAMPLE_RATE / 50
 
         fun isPlatformSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN
 
@@ -76,6 +88,10 @@ internal class AacAudioPipeline(
     private var audioRecord: AudioRecord? = null
     private var codec: MediaCodec? = null
     private var captureThread: Thread? = null
+
+    /** 自动增益的状态与 20ms 中转缓冲，只在采集线程里碰 */
+    private var gain: AutoGain? = null
+    private var gainFrame = ShortArray(0)
 
     fun start(): Boolean {
         if (!isPlatformSupported() || released.get() || !running.compareAndSet(false, true)) {
@@ -216,6 +232,7 @@ internal class AacAudioPipeline(
                         val readSize = min(pcm.size, inputBuffer.remaining()) / frameBytes * frameBytes
                         val bytesRead = record.read(pcm, 0, readSize)
                         if (bytesRead > 0) {
+                            if (autoGain) applyAutoGain(pcm, bytesRead)
                             inputBuffer.put(pcm, 0, bytesRead)
                             val presentationTimeUs = capturedFrames * 1_000_000L / SAMPLE_RATE
                             encoder.queueInputBuffer(inputIndex, 0, bytesRead, presentationTimeUs, 0)
@@ -264,6 +281,38 @@ internal class AacAudioPipeline(
         } finally {
             running.set(false)
             frameHub.close()
+        }
+    }
+
+    /**
+     * 一次 read 的 PCM16 小端原地加增益，按 20ms 切帧喂给 [AutoGain]。
+     *
+     * 电平判定和"每帧挪多少 dB"都因此保持 20ms 的语义（一次 read 45~90ms 会被切成 3~5 帧），
+     * 响应速度和走小智那条路时一致；帧内仍是线性过渡，听不出台阶。
+     * 中转缓冲只有 20ms 一份，转换和写回都在切片上做，不额外分配。
+     */
+    private fun applyAutoGain(bytes: ByteArray, length: Int) {
+        val sampleCount = length / BYTES_PER_SAMPLE
+        if (sampleCount <= 0) return
+        val auto = gain ?: AutoGain().also { gain = it }
+        if (gainFrame.size < GAIN_FRAME_SAMPLES) gainFrame = ShortArray(GAIN_FRAME_SAMPLES)
+        val frame = gainFrame
+        var offset = 0
+        while (offset < sampleCount) {
+            val count = min(GAIN_FRAME_SAMPLES, sampleCount - offset)
+            val base = offset * BYTES_PER_SAMPLE
+            for (i in 0 until count) {
+                val lo = bytes[base + i * BYTES_PER_SAMPLE].toInt() and 0xFF
+                val hi = bytes[base + i * BYTES_PER_SAMPLE + 1].toInt()
+                frame[i] = ((hi shl 8) or lo).toShort()
+            }
+            auto.process(frame, count)
+            for (i in 0 until count) {
+                val value = frame[i].toInt()
+                bytes[base + i * BYTES_PER_SAMPLE] = value.toByte()
+                bytes[base + i * BYTES_PER_SAMPLE + 1] = (value shr 8).toByte()
+            }
+            offset += count
         }
     }
 

@@ -51,6 +51,7 @@ import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
 import com.zyyme.workdayalarmclock.camera.FramebufferBitmapReaper
 import com.zyyme.workdayalarmclock.camera.FramebufferFrameRenderer
 import com.zyyme.workdayalarmclock.camera.FramebufferVideoRenderer
+import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
@@ -85,6 +86,12 @@ class ClockActivity : AppCompatActivity() {
         private const val PLAYER_PANEL_IDEAL_DP = 340f
         /** 横屏播放浮窗边长相对屏幕短边的最大占比 */
         private const val PLAYER_PANEL_SIDE_RATIO = 0.88f
+
+        /** 确认键长按打开抽屉的判定时长，和在 desk 上打开菜单一致 */
+        private const val CONFIRM_LONG_PRESS_DELAY_MS = 900L
+
+        /** 小智启用时，确认键单击要等这个窗口确认不是双击 */
+        private const val XIAOZHI_DOUBLE_CLICK_WINDOW_MS = 300L
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -140,6 +147,23 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var drawerScrim: View
     private var drawerOpen = false
     private var screenReverseFlag = false
+
+    // 确认键：长按打开抽屉，单击播放暂停，双击唤醒小智。
+    // 和 DeskActivity 一样在 Activity 里自己接管，不再落到 MeService 的"长按一键"
+    private val keyHandler = Handler(Looper.getMainLooper())
+    private var confirmKeyDownCode = 0
+    private var confirmKeyLongPressTriggered = false
+    private val confirmKeyLongPressRunnable = Runnable {
+        if (confirmKeyDownCode == 0 || confirmKeyLongPressTriggered) return@Runnable
+        confirmKeyLongPressTriggered = true
+        openClockDrawer()
+    }
+    private val xiaozhiClickGate = DoubleClickGate(XIAOZHI_DOUBLE_CLICK_WINDOW_MS)
+    private var xiaozhiPressConsumed = false
+    private var pendingCenterClickRunnable: Runnable? = null
+
+    /** 抽屉里焦点还没落下时，那一次确认键只用来挪焦点，抬起要吞掉，别顺手点了第一行 */
+    private var drawerFocusPressConsumed = false
 
     private var contentWidth = 0
     private var contentHeight = 0
@@ -832,6 +856,7 @@ class ClockActivity : AppCompatActivity() {
         // 壁纸目录可能刚变过，行数和高度都要重算
         updateNextWallpaperRow()
         applyDrawerLayout()
+        drawerFocusPressConsumed = false
         drawerOpen = true
         drawerScrim.visibility = View.VISIBLE
         drawerScrim.alpha = 0f
@@ -849,6 +874,8 @@ class ClockActivity : AppCompatActivity() {
     private fun closeClockDrawer() {
         if (!::menuDrawer.isInitialized || !drawerOpen) return
         drawerOpen = false
+        // 焦点留在收起的行上会一直"闪"，收起来就交还给窗口
+        drawerRows.firstOrNull { it.hasFocus() }?.clearFocus()
         menuDrawer.animate().cancel()
         val hideOffset = if (menuDrawer.height > 0) menuDrawer.height else menuDrawer.measuredHeight
         drawerScrim.animate().alpha(0f).setDuration(150).withEndAction {
@@ -1622,6 +1649,7 @@ class ClockActivity : AppCompatActivity() {
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收
+        resetConfirmKeyLongPress()
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         if (runnable != null) {
@@ -1635,8 +1663,113 @@ class ClockActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /**
+     * 确认键在这里自己扛：900ms 长按拉出抽屉（和 desk 上打开菜单同一套），
+     * 单击播放暂停、双击唤醒小智照旧，所以 DPAD_CENTER 不再交给 MeService.
+     */
     override fun dispatchKeyEvent(keyEvent: KeyEvent?): Boolean {
-        when (keyEvent?.action) {
+        if (keyEvent == null) return false
+        // 抽屉开着：确认键落在焦点行上，上下键在行之间移动（同在 desk 菜单里用确认键选中）
+        if (drawerOpen) {
+            when (keyEvent.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER -> {
+                    when (keyEvent.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            // 拉出抽屉的那次长按还没抬起，重复的按下直接丢
+                            if (confirmKeyLongPressTriggered) return true
+                            if (!menuDrawer.hasFocus() && moveDrawerFocus(true)) {
+                                // 焦点还没进抽屉：这一次只给高亮，不当成点击
+                                drawerFocusPressConsumed = true
+                                return true
+                            }
+                            return super.dispatchKeyEvent(keyEvent)
+                        }
+                        KeyEvent.ACTION_UP -> {
+                            if (confirmKeyLongPressTriggered) {
+                                // 长按开抽屉的那一次抬起，吞掉，别去点第一行
+                                resetConfirmKeyLongPress()
+                                return true
+                            }
+                            if (drawerFocusPressConsumed) {
+                                drawerFocusPressConsumed = false
+                                return true
+                            }
+                            return super.dispatchKeyEvent(keyEvent)
+                        }
+                    }
+                    return super.dispatchKeyEvent(keyEvent)
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (keyEvent.action == KeyEvent.ACTION_DOWN) {
+                        return moveDrawerFocus(keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+                    }
+                    return true
+                }
+            }
+        }
+        if (keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            when (keyEvent.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (keyEvent.repeatCount == 0 && confirmKeyDownCode == 0) {
+                        // 小智启用时先判双击：第二击直接唤醒，不排抽屉也不排队单击
+                        if (MeSettings.xiaozhiEnabled &&
+                            xiaozhiClickGate.onDown(
+                                System.currentTimeMillis(),
+                                true
+                            ) == DoubleClickGate.DownResult.DOUBLE
+                        ) {
+                            resetConfirmKeyLongPress()
+                            xiaozhiPressConsumed = true
+                            MeService.me?.print2LogView("双击 唤醒小智")
+                            XiaozhiAssistant.start()
+                            return true
+                        }
+                        confirmKeyDownCode = keyEvent.keyCode
+                        confirmKeyLongPressTriggered = false
+                        keyHandler.postDelayed(confirmKeyLongPressRunnable, CONFIRM_LONG_PRESS_DELAY_MS)
+                    }
+                    return true
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (xiaozhiPressConsumed) {
+                        xiaozhiPressConsumed = false
+                        return true
+                    }
+                    if (confirmKeyDownCode == keyEvent.keyCode) {
+                        keyHandler.removeCallbacks(confirmKeyLongPressRunnable)
+                        val wasLongPress = confirmKeyLongPressTriggered
+                        resetConfirmKeyLongPress()
+                        if (wasLongPress) return true
+                        if (MeSettings.xiaozhiEnabled) {
+                            // 启用双击后单击要等一个双击窗口，确认不是双击再执行
+                            when (xiaozhiClickGate.onUp(
+                                System.currentTimeMillis(),
+                                true,
+                                false
+                            )) {
+                                DoubleClickGate.UpResult.DEFER -> {
+                                    val runnable = Runnable {
+                                        pendingCenterClickRunnable = null
+                                        if (xiaozhiClickGate.consumeSingle()) {
+                                            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_DPAD_CENTER)
+                                        }
+                                    }
+                                    pendingCenterClickRunnable = runnable
+                                    keyHandler.postDelayed(runnable, XIAOZHI_DOUBLE_CLICK_WINDOW_MS)
+                                    return true
+                                }
+                                else -> return true
+                            }
+                        }
+                        MeService.me?.keyHandleAction(KeyEvent.KEYCODE_DPAD_CENTER)
+                        return true
+                    }
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(keyEvent)
+        }
+        when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
                     return true
@@ -1649,6 +1782,31 @@ class ClockActivity : AppCompatActivity() {
             }
         }
         return super.dispatchKeyEvent(keyEvent)
+    }
+
+    private fun resetConfirmKeyLongPress() {
+        keyHandler.removeCallbacks(confirmKeyLongPressRunnable)
+        pendingCenterClickRunnable?.let { keyHandler.removeCallbacks(it) }
+        pendingCenterClickRunnable = null
+        xiaozhiClickGate.reset()
+        confirmKeyDownCode = 0
+        confirmKeyLongPressTriggered = false
+    }
+
+    /**
+     * 抽屉里的焦点行：焦点还没进来时先落到第一行（或者反向时的最后一行），
+     * 之后每次上下移动一行，到头就停住，不循环。
+     */
+    private fun moveDrawerFocus(forward: Boolean): Boolean {
+        val rows = drawerRows.filter { it.visibility == View.VISIBLE }
+        if (rows.isEmpty()) return false
+        val current = rows.indexOfFirst { it.hasFocus() }
+        val next = when {
+            current < 0 -> if (forward) 0 else rows.lastIndex
+            forward -> (current + 1).coerceAtMost(rows.lastIndex)
+            else -> (current - 1).coerceAtLeast(0)
+        }
+        return rows[next].requestFocus()
     }
 
     /**
