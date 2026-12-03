@@ -257,6 +257,10 @@ internal class CameraHttpServer(
                 writeBrightness(socket)
                 return
             }
+            if (path?.let { isSysInfoRoute(it) } == true) {
+                writeSysInfo(socket)
+                return
+            }
             if (path?.let { isAacRoute(it) } == true) {
                 if (!canStreamMicrophone()) {
                     writeEmptyResponse(socket, 204, "No Content")
@@ -769,6 +773,11 @@ internal class CameraHttpServer(
         return path == "$prefix/aac"
     }
 
+    private fun isSysInfoRoute(path: String): Boolean {
+        val prefix = if (password.isEmpty()) "" else "/$password"
+        return path == "$prefix/sysinfo"
+    }
+
     private fun print2LogView(s: String) {
         MeService.me?.print2LogView("CameraHttp: $s")
     }
@@ -1039,6 +1048,21 @@ internal class CameraHttpServer(
             "Connection: close\r\n" +
             "Cache-Control: no-cache, no-store\r\n" +
             "Content-Type: text/plain; charset=us-ascii\r\n" +
+            "Content-Length: ${body.size}\r\n\r\n"
+        val output = socket.getOutputStream()
+        output.write(header.toByteArray(HTTP_CHARSET))
+        output.write(body)
+        output.flush()
+    }
+
+    /** 设备状态：和小智 MCP 的 self.get_device_status 是同一份 json */
+    private fun writeSysInfo(socket: Socket) {
+        val json = MeService.me?.deviceStatusJson().orEmpty()
+        val body = (if (json.isEmpty()) "{}" else json).toByteArray(HTML_CHARSET)
+        val header = "HTTP/1.0 200 OK\r\n" +
+            "Connection: close\r\n" +
+            "Cache-Control: no-cache, no-store\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
             "Content-Length: ${body.size}\r\n\r\n"
         val output = socket.getOutputStream()
         output.write(header.toByteArray(HTTP_CHARSET))
