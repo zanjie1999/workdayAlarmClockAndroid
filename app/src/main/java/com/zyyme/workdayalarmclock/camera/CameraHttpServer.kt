@@ -991,7 +991,7 @@ internal class CameraHttpServer(
                 var offset = 0
                 while (offset < writable) {
                     val length = writable - offset
-                    val written = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    val written = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         track.write(buffer, offset, length, AudioTrack.WRITE_BLOCKING)
                     } else {
                         @Suppress("DEPRECATION")

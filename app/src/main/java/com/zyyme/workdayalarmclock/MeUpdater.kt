@@ -159,7 +159,7 @@ object MeUpdater {
     private fun silentInstallAndRestart(apk: File): Boolean {
         val command = "cp '${apk.absolutePath}' $SILENT_INSTALL_TMP_PATH" +
             " && chmod 644 $SILENT_INSTALL_TMP_PATH" +
-            " && pm install -r -d -g $SILENT_INSTALL_TMP_PATH" +
+            " && pm install -r $SILENT_INSTALL_TMP_PATH" +
             " && am start -n $APP_MAIN_ACTIVITY"
         log("开始静默安装 ${apk.name}")
         val result = runAsRoot(command, ROOT_INSTALL_TIMEOUT_MS)
