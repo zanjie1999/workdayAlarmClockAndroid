@@ -24,7 +24,7 @@ adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.w
 ```
 
 ## 功能介绍
-#### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo)  
+#### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D)  
 
 部分设备，比如Android5.1的MTK设备，可能因为系统播放器UA `stagefright` 在黑名单内无法播放，这时候请在设置中设置缓存目录    
 

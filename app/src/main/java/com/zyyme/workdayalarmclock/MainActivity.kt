@@ -69,6 +69,8 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_CHECK_UPDATE = 16
         private const val CONFIG_XIAOZHI = 17
         private const val CONFIG_KEY_BINDING = 18
+
+        private const val OPEN_HELP = 19
         private const val MENU_SETTING_START = 100
         private const val REQUEST_MEDIA_SERVER_PERMISSIONS = 102
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
@@ -380,16 +382,17 @@ class MainActivity : AppCompatActivity() {
         val popupMenu = PopupMenu(this, anchor)
         popupMenu.menu.add(Menu.NONE, MENU_EXIT, 0, "退出${getString(R.string.app_name)}")
         popupMenu.menu.add(Menu.NONE, MENU_CHECK_UPDATE, 1, "立即更新")
-        popupMenu.menu.add(Menu.NONE, OPEN_WEB, 2, "打开Web控制台")
-        popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 3, "打开小屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_DESK, 4, "打开大屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 5, "打开应用列表")
-        popupMenu.menu.add(Menu.NONE, CONFIG_KEY_BINDING, 6, "按键绑定")
-        popupMenu.menu.add(Menu.NONE, TOGGLE_HOME_LAUNCHER, 7, "作为桌面").apply {
+        popupMenu.menu.add(Menu.NONE, OPEN_HELP, 2, "使用教程")
+        popupMenu.menu.add(Menu.NONE, OPEN_WEB, 3, "打开Web控制台")
+        popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 4, "打开小屏时钟模式")
+        popupMenu.menu.add(Menu.NONE, OPEN_DESK, 5, "打开大屏时钟模式")
+        popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 6, "打开应用列表")
+        popupMenu.menu.add(Menu.NONE, CONFIG_KEY_BINDING, 7, "按键绑定")
+        popupMenu.menu.add(Menu.NONE, TOGGLE_HOME_LAUNCHER, 8, "作为桌面").apply {
             isCheckable = true
         }
         settingsMenuItems.forEachIndexed { index, item ->
-            popupMenu.menu.add(Menu.NONE, MENU_SETTING_START + index, index + 8, item.label).apply {
+            popupMenu.menu.add(Menu.NONE, MENU_SETTING_START + index, index + 9, item.label).apply {
                 isCheckable = true
             }
         }
@@ -418,6 +421,11 @@ class MainActivity : AppCompatActivity() {
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == MENU_CHECK_UPDATE) {
                 MeUpdater.checkAndUpdate(this)
+                return@setOnMenuItemClickListener true
+            } else if (menuItem.itemId == OPEN_HELP) {
+                startActivity(Intent(this, WebActivity::class.java).apply {
+                    putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
+                })
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == OPEN_WEB) {
                 startActivity(Intent(this, WebActivity::class.java))
