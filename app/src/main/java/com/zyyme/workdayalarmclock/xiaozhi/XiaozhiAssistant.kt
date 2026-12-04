@@ -278,7 +278,7 @@ object XiaozhiAssistant {
     /** Go 侧将来的触发口：AI 或 AI 文本 */
     fun onPipeCommand(argument: String) {
         val hint = argument.trim()
-        if (!start(hint.ifEmpty { null })) {
+        if (!start(hint.ifEmpty { null }, chime = true)) {
             log("请先启用小智AI")
         }
     }
