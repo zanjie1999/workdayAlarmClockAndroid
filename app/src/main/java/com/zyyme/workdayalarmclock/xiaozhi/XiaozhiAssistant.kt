@@ -162,7 +162,7 @@ object XiaozhiAssistant {
 
     /**
      * 本轮说完就收场、不再续听。
-     * 播放控制类命令（点歌/切歌/恢复播放）执行完，这件事就办完了，
+     * 播放器已经出声（见 [onMediaPlaybackStarted]），正在播报的这一轮说完就结束，
      * 没必要再把麦克风打开等着听下一句。
      */
     private var stopAfterTurn = false
@@ -285,6 +285,28 @@ object XiaozhiAssistant {
 
     fun stop(reason: String) {
         post { stopInternal(reason) }
+    }
+
+    /**
+     * 播放器真的出声了（点歌、歌单、播放链接、恢复播放，不管是谁触发的）。
+     *
+     * 播放一开始这轮对话就没什么可说的了：正在聆听就直接收场，
+     * 还在思考 / 播报就等这轮说完再收场。触发点放在宿主的播放器里，
+     * 所以不用再维护一份「哪些命令之后要退出」的名单。
+     */
+    fun onMediaPlaybackStarted() {
+        post {
+            if (!sessionActive) return@post
+            when (stateMachine.state) {
+                XiaozhiStateMachine.State.SPEAKING,
+                XiaozhiStateMachine.State.THINKING -> stopAfterTurn = true
+
+                XiaozhiStateMachine.State.IDLE,
+                XiaozhiStateMachine.State.ERROR -> Unit
+
+                else -> stopInternal("播放器已开始播放")
+            }
+        }
     }
 
     /** 设置弹窗里激活按钮上的文案，激活流程随手更新，弹窗轮询读它 */
@@ -742,7 +764,6 @@ object XiaozhiAssistant {
             allowPhoto = config.allowPhoto,
             runCommand = { command ->
                 log("执行命令 $command")
-                if (XiaozhiPlayerCommands.endsConversation(command)) stopAfterTurn = true
                 host?.runPlayerCommand(command) ?: "设备未就绪"
             },
             deviceStatus = { host?.deviceStatusJson() ?: "设备未就绪" },
@@ -761,12 +782,12 @@ object XiaozhiAssistant {
         if (reply != null) transport?.sendText(reply)
     }
 
-    /** 一轮 TTS 播完：平时自动续听，执行过播放控制命令的话这轮就收场 */
+    /** 一轮 TTS 播完：平时自动续听，播放器已经起播的话这轮就收场 */
     private fun onPlaybackDrained() {
         if (stopAfterTurn) {
             stopAfterTurn = false
             // 走 Stop 而不是 PlaybackDrained：状态机直接进 IDLE，一路 StartCapture 都不会被触发
-            stopInternal("播放命令已执行")
+            stopInternal("播放器已开始播放")
             return
         }
         dispatch(XiaozhiStateMachine.Event.PlaybackDrained)

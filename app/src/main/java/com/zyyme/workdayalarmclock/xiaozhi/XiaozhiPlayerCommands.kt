@@ -75,19 +75,6 @@ object XiaozhiPlayerCommands {
         }
     }
 
-    /**
-     * 这条命令执行完，这轮对话就该收场、不再续听。
-     *
-     * 只有"开始/切换播放"这一类算：点歌、点歌单、放链接、恢复播放、上下一首、默认歌单。
-     * `pause`/`stop`/音量/闹钟都是可能连着操作的，留着麦克风继续听。
-     */
-    fun endsConversation(command: String): Boolean {
-        return when (command.substringBefore(' ').lowercase()) {
-            "1key", "playmusic", "playlist", "play", "resume", "next", "prev" -> true
-            else -> false
-        }
-    }
-
     /** 闹钟时间归一化成 4 位 HHmm，顺手吃掉 07:30 这种写法 */
     private fun normalizeAlarmTime(s: String): String? {
         val digits = s.replace(":", "").replace("：", "")

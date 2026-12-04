@@ -2262,6 +2262,8 @@ class MeService : Service() {
             onPlay()
             startPlaybackCheckpoint()
             ysSetLedsValue(MeYsLed.EMPTY)
+            // 播放器一出声，小智这轮就收场：聆听中直接关，正在播报的说完再关
+            XiaozhiAssistant.onMediaPlaybackStarted()
         } catch (e: IllegalStateException) {
             print2LogView("play启动失败: $e")
         }
