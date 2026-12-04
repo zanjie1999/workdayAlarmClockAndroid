@@ -3364,29 +3364,43 @@ class MeService : Service() {
             e.printStackTrace()
             print2LogView("热点开启出错，没有修改系统设置的权限")
         }
-        try {
-            // 打开热点设置
-            Handler(Looper.getMainLooper()).post {
-                print2LogView("如果没有自动点击，请确保无障碍服务已开启")
-                Toast.makeText(this,"如果没有自动点击，请确保无障碍服务已开启", Toast.LENGTH_LONG).show()
-                startActivity(Intent().apply {
-                    component = ComponentName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            print2LogView("打开热点设置出错：${e.message}")
+        Handler(Looper.getMainLooper()).post {
+            print2LogView("如果没有自动点击，请确保无障碍服务已开启")
+            Toast.makeText(this, "如果没有自动点击，请确保无障碍服务已开启", Toast.LENGTH_LONG).show()
+            MeAccessibilityService.beginApTask()
+            openTetherSettings()
+        }
+    }
+
+    /**
+     * 打开系统热点设置页。
+     * 各 ROM 的 settings 类名不一致，先走隐式 action（最通用），再逐级退回。
+     * 必须在主线程调用。
+     */
+    private fun openTetherSettings() {
+        val candidates = listOf(
+            // AOSP 里 Settings$TetherSettingsActivity 注册的 action，绝大多数 ROM 都认
+            Intent("android.settings.TETHER_SETTINGS"),
+            Intent().setComponent(
+                ComponentName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity")
+            ),
+            // 退到无线设置首页，由无障碍点进「热点和网络共享」
+            Intent("android.settings.WIRELESS_SETTINGS"),
+            Intent().setComponent(
+                ComponentName("com.android.settings", "com.android.settings.Settings\$NetworkDashboardActivity")
+            )
+        )
+        for (intent in candidates) {
             try {
-                startActivity(Intent().apply {
-                    component = ComponentName("com.android.settings", "com.android.settings.Settings\$NetworkDashboardActivity")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                print2LogView("打开热点设置：${intent.action ?: intent.component?.className}")
+                return
             } catch (e: Exception) {
-                e.printStackTrace()
-                print2LogView("打开网络设置出错：${e.message}")
+                print2LogView("打开热点设置失败：${e.message}")
             }
         }
+        print2LogView("找不到系统热点设置页")
     }
 
 

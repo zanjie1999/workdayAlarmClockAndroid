@@ -10,6 +10,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
@@ -45,6 +47,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.DrawableCompat
@@ -149,6 +152,8 @@ class DeskActivity : AppCompatActivity() {
     private lateinit var alarmStopButton: Button
 
     private var wallpaperBitmap: Bitmap? = null
+    /** GIF 动图壁纸，交给系统的 AnimatedImageDrawable 自己逐帧播 */
+    private var wallpaperAnimatedDrawable: Drawable? = null
     private var framebufferBitmap: Bitmap? = null
     private lateinit var framebufferVideoView: FramebufferVideoSurfaceView
     private lateinit var framebufferVideoContainer: FrameLayout
@@ -347,12 +352,14 @@ class DeskActivity : AppCompatActivity() {
         super.onStart()
         isActivityStarted = true
         startVideoWallpaper()
+        startWallpaperAnimation()
         setFramebufferStreaming(FramebufferFrameRenderer.isStreaming())
         FramebufferFrameRenderer.requestLatestFrame()
     }
 
     override fun onStop() {
         isActivityStarted = false
+        stopWallpaperAnimation()
         releaseWallpaperPlayer()
         super.onStop()
     }
@@ -598,16 +605,16 @@ class DeskActivity : AppCompatActivity() {
         slotNames.forEachIndexed { slot, name ->
             items += "$name：${slotContentName(slotValues[slot], slotContentNames)}"
         }
-        val hasNextWallpaper = listAutoWallpaperFiles().size > 1
-        if (hasNextWallpaper) {
-            items += "下一张壁纸"
-        }
         val noSecondsItemIndex = items.size
         items += "时钟不显示秒：${if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) "开" else "关"}"
         val hour24ItemIndex = items.size
         items += "时钟24小时制：${if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "开" else "关"}"
         val lyricsItemIndex = items.size
         items += "显示歌词：${if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"}"
+        val hasNextWallpaper = listAutoWallpaperFiles().size > 1
+        if (hasNextWallpaper) {
+            items += "下一张壁纸"
+        }
         val playlistItemIndex = items.size
         items += "我的歌单"
         val returnItemIndex = items.size
@@ -1293,6 +1300,8 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun loadWallpaper() {
+        stopWallpaperAnimation()
+        wallpaperAnimatedDrawable = null
         releaseWallpaperPlayer()
         videoWallpaperFile = null
         wallpaperVideoView.visibility = View.GONE
@@ -1315,6 +1324,14 @@ class DeskActivity : AppCompatActivity() {
     private fun loadImageWallpaper(custom: File, fallbackToSaved: Boolean) {
         val width = wallpaperView.width.coerceAtLeast(resources.displayMetrics.widthPixels)
         val height = wallpaperView.height.coerceAtLeast(resources.displayMetrics.heightPixels)
+        // GIF 走系统的动图解码，BitmapFactory 只解第一帧所以不能用
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isGifWallpaper(custom)) {
+            val animated = decodeAnimatedWallpaper(custom, width, height)
+            if (animated != null) {
+                showAnimatedWallpaper(animated)
+                return
+            }
+        }
         try {
             val bitmap = decodeSampledFileSafely(custom, width, height)
                 ?: if (fallbackToSaved) {
@@ -1326,12 +1343,58 @@ class DeskActivity : AppCompatActivity() {
             if (bitmap != null) {
                 val old = wallpaperBitmap
                 wallpaperBitmap = bitmap
+                stopWallpaperAnimation()
+                wallpaperAnimatedDrawable = null
                 wallpaperView.setImageBitmap(bitmap)
                 if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
             }
         } catch (e: Exception) {
             Toast.makeText(this, "壁纸读取失败：${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun isGifWallpaper(file: File): Boolean {
+        return file.extension.equals("gif", ignoreCase = true)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeAnimatedWallpaper(file: File, width: Int, height: Int): Drawable? {
+        if (!file.exists() || file.length() == 0L) return null
+        return try {
+            ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                val sample = calculateSampleSize(info.size.width, info.size.height, width, height)
+                if (sample > 1) {
+                    try {
+                        decoder.setTargetSampleSize(sample)
+                    } catch (_: Exception) {
+                        // 这个解码器不支持采样就按原尺寸解
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // 解不了就退回下面按单帧图片处理
+            null
+        }
+    }
+
+    private fun showAnimatedWallpaper(drawable: Drawable) {
+        stopWallpaperAnimation()
+        val old = wallpaperBitmap
+        wallpaperBitmap = null
+        wallpaperAnimatedDrawable = drawable
+        wallpaperView.setImageDrawable(drawable)
+        wallpaperView.visibility = View.VISIBLE
+        if (old != null && !old.isRecycled) old.recycle()
+        startWallpaperAnimation()
+    }
+
+    private fun startWallpaperAnimation() {
+        if (!isActivityStarted) return
+        (wallpaperAnimatedDrawable as? Animatable)?.start()
+    }
+
+    private fun stopWallpaperAnimation() {
+        (wallpaperAnimatedDrawable as? Animatable)?.stop()
     }
 
     private fun startVideoWallpaper() {

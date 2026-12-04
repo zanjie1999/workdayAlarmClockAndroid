@@ -929,7 +929,49 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    /**
+     * 开发者选项没启用时，目标页在 onCreate 里直接 finish，startActivity 不抛异常，
+     * 表现就是「点了没反应」。所以要先判断开关、尽量自己打开，再决定进哪个页面。
+     */
     private fun openDeveloperOptions() {
+        if (isDevelopmentSettingsEnabled()) {
+            startDevelopmentSettings()
+            return
+        }
+        if (enableDevelopmentSettings()) {
+            Toast.makeText(this, "已开启开发者选项", Toast.LENGTH_SHORT).show()
+            startDevelopmentSettings()
+            return
+        }
+        // 没有 WRITE_SECURE_SETTINGS，只能带用户去「关于手机」连点版本号
+        Toast.makeText(this, "请在「版本号」上连续点击 7 次开启开发者选项", Toast.LENGTH_LONG).show()
+        if (!startDeviceInfoSettings()) {
+            startDevelopmentSettings()
+        }
+    }
+
+    /** 开发者选项是否已启用。4.2 才开始隐藏这个入口，更低版本直接当作已启用 */
+    private fun isDevelopmentSettingsEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) return true
+        return try {
+            Settings.Global.getInt(contentResolver, "development_settings_enabled", 0) == 1
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /** 直接写开关，有 root 或 adb 授权过 WRITE_SECURE_SETTINGS 时能成功 */
+    private fun enableDevelopmentSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) return true
+        return try {
+            Settings.Global.putInt(contentResolver, "development_settings_enabled", 1)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun startDevelopmentSettings() {
         try {
             startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
         } catch (_: Exception) {
@@ -939,6 +981,13 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "打开开发者选项失败", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun startDeviceInfoSettings(): Boolean = try {
+        startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+        true
+    } catch (_: Exception) {
+        false
     }
 
     override fun onRequestPermissionsResult(
