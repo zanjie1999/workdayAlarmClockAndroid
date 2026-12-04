@@ -52,6 +52,9 @@ object MeUpdater {
     private const val BUFFER_SIZE = 64 * 1024
     private const val PROGRESS_MIN_INTERVAL_MS = 500L
 
+    // 无障碍自动安装的窗口期：发起安装后的这段时间内，无障碍服务才允许点安装器
+    private const val AUTO_INSTALL_TIMEOUT_MS = 120_000L
+
     // root 静默更新相关
     private const val ROOT_CHECK_TIMEOUT_MS = 60_000L
     private const val ROOT_INSTALL_TIMEOUT_MS = 120_000L
@@ -89,11 +92,27 @@ object MeUpdater {
     @Volatile
     private var pendingIsPlugin = false
 
+    // 无障碍自动安装窗口期的截止时间。放内存不落盘：安装完进程本来就会被杀，标志自然消失
+    @Volatile
+    private var autoInstallDeadline = 0L
+
     /**
      * go 侧检测到有新版本，这里只记标志，不打日志
      */
     fun onHasUpdate() {
         hasUpdate = true
+    }
+
+    /**
+     * 无障碍服务判断当前是否处于自动安装窗口期
+     */
+    fun isAutoInstallActive(): Boolean = System.currentTimeMillis() < autoInstallDeadline
+
+    /**
+     * 调起安装器前记一个窗口期，超时自动失效，避免残留标志误点别家的安装
+     */
+    private fun beginAutoInstall() {
+        autoInstallDeadline = System.currentTimeMillis() + AUTO_INSTALL_TIMEOUT_MS
     }
 
     /**
@@ -293,7 +312,7 @@ object MeUpdater {
     }
 
     /**
-     * 收到 HASUPDATE 后：运行一次 su 确认 root 授权，授权成功才自动静默更新
+     * 收到 HASUPDATE 后：有 root 走静默安装，没 root 但开着无障碍就调起安装器让无障碍自动点
      */
     fun autoSilentUpdate(context: Context) {
         if (updating) {
@@ -304,12 +323,16 @@ object MeUpdater {
         val appContext = context.applicationContext
         Thread {
             try {
-                // 运行一次 su 检查 root 授权，没授权就不自动下载
-                if (!requestRootPermission()) {
-                    log("未获得 root 授权，不自动更新")
-                    return@Thread
+                if (requestRootPermission()) {
+                    // 有 root：静默安装后直接拉起
+                    doUpdate(appContext, silent = true)
+                } else if (MeAccessibilityService.isRunning) {
+                    // 没 root 但有无障碍：调起安装器，由无障碍服务自动点安装
+                    log("没有 root，改用无障碍自动安装")
+                    doUpdate(appContext, silent = false)
+                } else {
+                    log("没有 root 也没有无障碍，不自动更新")
                 }
-                doUpdate(appContext, silent = true)
             } catch (e: Exception) {
                 log("静默更新出错：$e")
                 e.printStackTrace()
@@ -509,6 +532,7 @@ object MeUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             log("开始安装 ${apk.name}")
+            beginAutoInstall()
             context.startActivity(intent)
         } catch (e: Exception) {
             log("调起安装失败：${e.message}")

@@ -6,4 +6,4 @@
     android:notificationTimeout="100"
     android:canRetrieveWindowContent="true"
     android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents"
-    android:packageNames="com.android.settings" />
+    android:packageNames="com.android.settings,com.android.packageinstaller,com.google.android.packageinstaller,com.miui.packageinstaller,com.huawei.packageinstaller,com.hihonor.packageinstaller,com.coloros.packageinstaller,com.oppo.packageinstaller,com.vivo.packageinstaller,com.bbk.packageinstaller,com.samsung.android.packageinstaller" />
