@@ -1757,9 +1757,7 @@ class MeService : Service() {
                 mainHandler.post {
                     DeskActivity.me?.showEcho(msg)
                     if (ClockActivity.me != null) {
-                        if ("工作咩闹钟" == msg) {
-                            ClockActivity.me?.showMsg("停止播放")
-                        } else {
+                        if ("工作咩闹钟" != msg) {
                             ClockActivity.me?.showMsg(msg)
                         }
                     }

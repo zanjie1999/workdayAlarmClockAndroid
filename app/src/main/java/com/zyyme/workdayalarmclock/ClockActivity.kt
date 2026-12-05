@@ -98,8 +98,8 @@ class ClockActivity : AppCompatActivity() {
         /** 小智启用时，确认键单击要等这个窗口确认不是双击 */
         private const val XIAOZHI_DOUBLE_CLICK_WINDOW_MS = 300L
 
-        /** 缩小时钟时日期那一行往下压一点，和时间那行视觉上才平衡 */
-        private const val SHRINK_DATE_TOP_PADDING_DP = 8f
+        /** 缩小时钟时日期那一行往下压一点，缩小的倍数 */
+        private const val SHRINK_DATE_TOP_PADDING_RATIO = 0.30f
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -306,7 +306,7 @@ class ClockActivity : AppCompatActivity() {
                 }
             }
             // 日期的字缩小一点 和时间统一字重（手搓的时间字体比较细）
-            val dateTopPad = (SHRINK_DATE_TOP_PADDING_DP * resources.displayMetrics.density).toInt()
+            val dateTopPad = (slot * SHRINK_DATE_TOP_PADDING_RATIO).toInt()
             if (isRoundScreen) {
                 // 圆屏贴边显示：按文字块中线取弦宽
                 val radius = roundScreenW / 2f
