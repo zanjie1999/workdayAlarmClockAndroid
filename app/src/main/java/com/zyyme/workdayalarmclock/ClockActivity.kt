@@ -64,6 +64,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.sqrt
 
 /**
  * 时钟
@@ -96,6 +97,9 @@ class ClockActivity : AppCompatActivity() {
 
         /** 小智启用时，确认键单击要等这个窗口确认不是双击 */
         private const val XIAOZHI_DOUBLE_CLICK_WINDOW_MS = 300L
+
+        /** 缩小时钟时日期那一行往下压一点，和时间那行视觉上才平衡 */
+        private const val SHRINK_DATE_TOP_PADDING_DP = 8f
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -106,16 +110,27 @@ class ClockActivity : AppCompatActivity() {
     private var runnable: Runnable? = null
     var sdfHmsmde = SimpleDateFormat("h:mm:ss.M月d日 E")
 
+    /** 过渡结束后再补一次全屏，专治旧系统状态栏回弹 */
+    private val fullscreenRestoreRunnable = Runnable {
+        if (!isFinishing) setFullscreen()
+    }
+
     var isKeepScreenOn = false
 
     private var showMsgUntil = 0L
 
-    /** 小智对话状态/字幕变化时立刻刷一下顶部条 */
+    /** 小智对话状态/字幕变化时立刻刷一下顶部条（缩小时钟下顶部条收起了，改刷到日期行） */
     private val xiaozhiCaptionListener: () -> Unit = {
         runOnUiThread {
-            val top = findViewById<TextView>(R.id.tv_top)
             val text = if (XiaozhiCaption.active) XiaozhiCaption.text else ""
-            if (top.text.toString() != text) top.text = text
+            if (appliedShrink > 0) {
+                // 字幕结束时留空，下一拍刷新会把日期写回去
+                val date = findViewById<TextView>(R.id.tv_date)
+                if (date.text.toString() != text) date.text = text
+            } else {
+                val top = findViewById<TextView>(R.id.tv_top)
+                if (top.text.toString() != text) top.text = text
+            }
             applyClockTopBarLayout()
         }
     }
@@ -145,6 +160,23 @@ class ClockActivity : AppCompatActivity() {
     // 吧唧模式
     private var badgeMode = false
     private var badgeState = BADGE_STATE_CLOCK
+
+    /**
+     * 缩小时钟：0 关，1~10 是界面上显示的数字，实际分母是"数字 + 2"。
+     * 时间和日期各占可用高度的 1/(N+2)，中间空出来给壁纸。
+     */
+    private var shrinkClock = 0
+    /** 上一次真正生效的缩小值（圆屏不生效，这里会是 0），用来判断布局要不要重算 */
+    private var appliedShrink = 0
+
+    // 圆屏几何：圆心永远在 (W/2, W/2)，半径 R = W/2；圆切屏只是底部被裁掉，圆心位置不变
+    private var roundScreenW = 0
+    private var roundScreenH = 0
+    private var roundTopPadding = 0
+    private var roundBottomPadding = 0
+    /** 圆屏默认的文字左右边距（不缩小时用） */
+    private var roundTextPadding = 0
+    private var roundEdgePadding = 0
 
     // 上滑抽屉
     private lateinit var menuDrawer: LinearLayout
@@ -246,22 +278,102 @@ class ClockActivity : AppCompatActivity() {
     /**
      * 全屏时顶部条是否显示：圆屏/竖屏一直有，横屏只有在要显示歌词或天气预警时才有。
      * 收起时把占位还给 tvTime（tvTime 用两份高度切换）。
+     * 缩小时钟生效时顶部条一律收起，时间和日期各占 1/(N+2)，中间的空白用 tvDate 的上边距顶出来。
+     * 圆屏下两块文字的左右边距按弦宽算，越靠上下边缘留得越多，保证不出圈。
      */
     private fun applyClockTopBarLayout(force: Boolean = false) {
         if (clockContentHeight <= 0) return
-        val showTop = isRoundScreen || isVerticalLayout || lyricsBarWanted()
-        if (!force && showTop == enableTop) return
+        val shrink = shrinkClock
+        val showTop = shrink == 0 && (isRoundScreen || isVerticalLayout || lyricsBarWanted())
+        if (!force && showTop == enableTop && shrink == appliedShrink) return
         val tvTop = findViewById<TextView>(R.id.tv_top)
         val tvTime = findViewById<TextView>(R.id.tv_time)
         val tvDate = findViewById<TextView>(R.id.tv_date)
         enableTop = showTop
+        appliedShrink = shrink
         tvTop.visibility = if (showTop) View.VISIBLE else View.GONE
         tvTop.layoutParams.height = if (showTop) lyricsBarHeight else 0
-        tvTime.layoutParams.height = (clockContentHeight * (if (showTop) 0.5 else 0.75)).toInt()
-        tvDate.layoutParams.height = (clockContentHeight * 0.25).toInt()
+        if (shrink > 0) {
+            val slot = clockContentHeight / (shrink + 2)
+            tvTime.layoutParams.height = slot
+            tvDate.layoutParams.height = slot
+            // 日期顶到屏幕底部，中间那段留空露壁纸；高度总和正好是可用高度，weight 分不到余量
+            val gap = (clockContentHeight - slot * 2).coerceAtLeast(0)
+            (tvDate.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.topMargin != gap) {
+                    lp.topMargin = gap
+                    tvDate.layoutParams = lp
+                }
+            }
+            // 日期的字缩小一点 和时间统一字重（手搓的时间字体比较细）
+            val dateTopPad = (SHRINK_DATE_TOP_PADDING_DP * resources.displayMetrics.density).toInt()
+            if (isRoundScreen) {
+                // 圆屏贴边显示：按文字块中线取弦宽
+                val radius = roundScreenW / 2f
+                val timeCenter = roundTopPadding + slot / 2f
+                val dateCenter = roundScreenH - roundBottomPadding - slot / 2f
+                val padTime = roundHorizontalPad(radius, radius - timeCenter)
+                val padDate = roundHorizontalPad(radius, dateCenter - radius)
+                tvTime.setPadding(padTime, tvTime.paddingTop, padTime, tvTime.paddingBottom)
+                tvDate.setPadding(padDate, dateTopPad, padDate, tvDate.paddingBottom)
+            } else {
+                tvDate.setPadding(tvDate.paddingLeft, dateTopPad, tvDate.paddingRight, tvDate.paddingBottom)
+            }
+        } else {
+            tvTime.layoutParams.height = (clockContentHeight * (if (showTop) 0.5 else 0.75)).toInt()
+            tvDate.layoutParams.height = (clockContentHeight * 0.25).toInt()
+            (tvDate.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.topMargin != 0) {
+                    lp.topMargin = 0
+                    tvDate.layoutParams = lp
+                }
+            }
+            if (isRoundScreen) {
+                // 缩小时钟关掉后把圆屏原来那套固定边距还回去
+                tvTime.setPadding(roundTextPadding, tvTime.paddingTop, roundTextPadding, tvTime.paddingBottom)
+                tvDate.setPadding(roundEdgePadding, 0, roundEdgePadding, tvDate.paddingBottom)
+            } else {
+                tvDate.setPadding(tvDate.paddingLeft, 0, tvDate.paddingRight, tvDate.paddingBottom)
+            }
+        }
         tvTop.requestLayout()
         tvTime.requestLayout()
         tvDate.requestLayout()
+    }
+
+    /**
+     * 圆屏上下边距：不缩小时按 H/8 收进来（圆切屏按 W-H 保持上下到圆心等距）；
+     * 缩小时钟时贴着圆环内沿，边距取圆环线宽，正好让文字压在进度条里面。
+     */
+    private fun applyRoundVerticalLayout() {
+        if (!isRoundScreen || roundScreenH <= 0) return
+        val shrink = shrinkClock
+        val top: Int
+        val bottom: Int
+        if (shrink > 0) {
+            val ring = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
+            top = ring.strokeWidthPx.toInt()
+            bottom = top
+        } else {
+            top = roundScreenH / 8
+            bottom = (top - (roundScreenW - roundScreenH).coerceAtLeast(0)).coerceAtLeast(0)
+        }
+        roundTopPadding = top
+        roundBottomPadding = bottom
+        findViewById<LinearLayout>(R.id.root_layout).setPadding(0, top, 0, bottom)
+        clockContentHeight = roundScreenH - top - bottom
+        lyricsBarHeight = (clockContentHeight * 0.25).toInt()
+    }
+
+    /**
+     * 圆屏上距圆心 y 处要留的左右边距：pad = R - √(R² - y²)，也就是弦宽之外剩下的那截。
+     * y 传该行离圆心更远的那条边的距离，这样整块文字都在圆里。
+     */
+    private fun roundHorizontalPad(radius: Float, y: Float): Int {
+        if (radius <= 0f) return 0
+        val d = y.coerceIn(-radius, radius)
+        val half = sqrt((radius * radius - d * d).coerceAtLeast(0f))
+        return (radius - half).toInt().coerceAtLeast(0)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -320,6 +432,7 @@ class ClockActivity : AppCompatActivity() {
         val circularMusicProgress = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         badgeMode = MeSettings.isEnabled(this, MeSettings.KEY_BADGE_MODE)
+        shrinkClock = MeSettings.getInt(this, MeSettings.KEY_CLOCK_SHRINK, 0).coerceIn(0, 10)
         badgeState = if (badgeMode) BADGE_STATE_WALLPAPER else BADGE_STATE_CLOCK
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
 
@@ -404,11 +517,14 @@ class ClockActivity : AppCompatActivity() {
                 if (playButton.isSelected != showPause) playButton.isSelected = showPause
                 // 歌词固定只走顶部条，tvDate 不再放歌词
                 // 这首歌有歌词（或来了天气预警）时这条常驻占位，里面有没有字按下面的刷新逻辑
-                if (lyricsBarActive()) {
-                    val text = lyricsBarText(millis)
-                    if (tvTop.text.toString() != text) tvTop.text = text
-                } else if (tvTop.text.isNotEmpty()) {
-                    tvTop.text = ""
+                // 缩小时钟下顶部条是收起的，这条不用刷
+                if (appliedShrink == 0) {
+                    if (lyricsBarActive()) {
+                        val text = lyricsBarText(millis)
+                        if (tvTop.text.toString() != text) tvTop.text = text
+                    } else if (tvTop.text.isNotEmpty()) {
+                        tvTop.text = ""
+                    }
                 }
                 // 切歌后歌词是异步加载的，加载完/清空时高度要跟着切换
                 applyClockTopBarLayout()
@@ -417,8 +533,14 @@ class ClockActivity : AppCompatActivity() {
                     val playTime = millis?.let {
                         String.format("%2d:%02d", it / 60000, (it % 60000) / 1000)
                     }
-                    if (lyricsBarActive()) {
-                        if (isVerticalLayout) {
+                    if (appliedShrink > 0 && XiaozhiCaption.active) {
+                        // 缩小时钟下顶部条没了，小智字幕借日期这一行显示（和以前的逻辑一样）
+                        setTextIfChanged(tvDate, XiaozhiCaption.text)
+                    } else if (isRoundScreen && appliedShrink > 0) {
+                        // 圆屏缩小时钟：日期不显示，这一行只留给电量/播放进度/小智这些
+                        setTextIfChanged(tvDate, batInfo + (playTime?.let { " ▷$it" } ?: ""))
+                    } else if (lyricsBarActive()) {
+                        if (isVerticalLayout && appliedShrink == 0) {
                             // 竖屏/圆屏：有电量就另起一行；没有电量时不换行，
                             // 该行的播放时间也跟在星期后面，不留空行
                             val playSuffix = playTime?.let { "▷$it" }.orEmpty()
@@ -459,6 +581,7 @@ class ClockActivity : AppCompatActivity() {
             setIntent(intent)
             returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
         }
+        restoreFullscreenAfterTransition()
     }
 
     override fun onStart() {
@@ -485,7 +608,7 @@ class ClockActivity : AppCompatActivity() {
         if (!alarmLaunch) MeService.me?.requestNextWakeRefresh()
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         MeService.me?.syncLyricsSetting()
-        setFullscreen()
+        restoreFullscreenAfterTransition()
         AmbientBrightnessController.applyLatestTo(window)
         XiaozhiCaption.addListener(xiaozhiCaptionListener)
         // 歌词开关、这首歌有没有歌词都可能在这期间变过，重算一次顶部条
@@ -547,21 +670,28 @@ class ClockActivity : AppCompatActivity() {
         MeService.me?.fbinfoY = realHeightPixels
         isVerticalLayout = displayMetrics.heightPixels / displayMetrics.widthPixels.toFloat() > 1.15 ||  MeSettings.isEnabled(this, MeSettings.KEY_VERTICAL)
         val isRound = rootLayout.height == rootLayout.width || MeSettings.isEnabled(this, MeSettings.KEY_ROUND)
+        isRoundScreen = isRound
         circularMusicProgress.visibility = if (isRound) View.VISIBLE else View.GONE
         Log.d("ClockActivity", "realHeight: $realHeightPixels realWidth: ${realWidthPixels} height: ${displayMetrics.heightPixels} width: ${displayMetrics.widthPixels} density: ${displayMetrics.density} 比例:${displayMetrics.heightPixels / displayMetrics.widthPixels.toFloat()}")
         if (isRound) {
             // 圆形屏幕 增加上下边距
             Log.d("ClockActivity", "圆形屏幕")
-            val topPadding = realHeightPixels / 8
-            val bottomPadding = (topPadding - (realWidthPixels - realHeightPixels).coerceAtLeast(0)).coerceAtLeast(0)
-            rootLayout.setPadding(0, topPadding, 0, bottomPadding)
             // 自动计算大小 搞个左右的边距
             val textHorizontalPadding = 10
             val edgeHorizontalPadding = (realWidthPixels / 7) + textHorizontalPadding
             tvTop.setPadding(edgeHorizontalPadding, tvTop.paddingTop, edgeHorizontalPadding, tvTop.paddingBottom)
             tvTime.setPadding(textHorizontalPadding, tvTime.paddingTop, textHorizontalPadding, tvTime.paddingBottom)
             tvDate.setPadding(edgeHorizontalPadding, tvDate.paddingTop, edgeHorizontalPadding, tvDate.paddingBottom)
-            realHeightPixels -= topPadding + bottomPadding
+            // 圆屏几何记下来，缩小时钟要按弦宽重算左右边距
+            roundScreenW = realWidthPixels
+            roundScreenH = realHeightPixels
+            roundTextPadding = textHorizontalPadding
+            roundEdgePadding = edgeHorizontalPadding
+            applyRoundVerticalLayout()
+            realHeightPixels = clockContentHeight
+        } else {
+            // 从圆屏切回普通布局时把上下边距还回去，别留着上一次的
+            rootLayout.setPadding(0, 0, 0, 0)
         }
         if (isRound || isVerticalLayout) {
             // 圆屏、竖屏：顶部一直有这一条
@@ -579,7 +709,6 @@ class ClockActivity : AppCompatActivity() {
         tvDate.layoutParams.height = (realHeightPixels * 0.25).toInt()
         clockContentHeight = realHeightPixels
         lyricsBarHeight = (realHeightPixels * 0.25).toInt()
-        isRoundScreen = isRound
 
         if (isRound) {
             // 用竖屏布局，让tvDate元素换行
@@ -589,7 +718,8 @@ class ClockActivity : AppCompatActivity() {
         applyClockTimeFormat()
         setupClockTextAutoSize(tvTop, tvTime, tvDate)
         // 顶部条是否显示取决于这首歌有没有歌词/天气预警，可能和上面按方向算出来的不一样
-        applyClockTopBarLayout()
+        // 高度刚按新屏幕重算过，这里必须强制走一遍，不然缩小模式会留着旧高度
+        applyClockTopBarLayout(true)
 
         // 遮罩里的播放器和抽屉按实际屏幕大小算一遍
         contentWidth = rootLayout.width
@@ -699,7 +829,9 @@ class ClockActivity : AppCompatActivity() {
             findViewById(R.id.row_24h),
             findViewById(R.id.row_keep_screen),
             findViewById(R.id.row_badge),
+            findViewById(R.id.row_shrink_clock),
             findViewById(R.id.row_wallpaper),
+            findViewById(R.id.row_reset_wallpaper),
             findViewById(R.id.row_next_wallpaper)
         )
 
@@ -844,10 +976,12 @@ class ClockActivity : AppCompatActivity() {
         findViewById<View>(R.id.row_24h).setOnClickListener { toggle24Hour() }
         findViewById<View>(R.id.row_keep_screen).setOnClickListener { toggleKeepScreenOn() }
         findViewById<View>(R.id.row_badge).setOnClickListener { toggleBadgeMode() }
+        findViewById<View>(R.id.row_shrink_clock).setOnClickListener { cycleShrinkClock() }
         findViewById<View>(R.id.row_wallpaper).setOnClickListener {
             closeClockDrawer()
             chooseWallpaper()
         }
+        findViewById<View>(R.id.row_reset_wallpaper).setOnClickListener { resetWallpaperToDefault() }
         findViewById<View>(R.id.row_next_wallpaper).setOnClickListener { advanceAutoWallpaper() }
     }
 
@@ -905,6 +1039,8 @@ class ClockActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tv_keep_screen_value).text =
             if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) "开" else "关"
         findViewById<TextView>(R.id.tv_badge_value).text = if (badgeMode) "开" else "关"
+        findViewById<TextView>(R.id.tv_shrink_value).text =
+            if (shrinkClock > 0) shrinkClock.toString() else "关"
     }
 
     /** 暗色模式开 = 时钟亮色主题关（和 main 菜单里那个开关同一套变量） */
@@ -957,8 +1093,9 @@ class ClockActivity : AppCompatActivity() {
         val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
         val hour = if (flag24) "H:mm" else "h:mm"
         // 圆屏走横屏格式（时间一行）；不是圆屏才看比例决定竖屏格式，竖屏时秒单独一行。
+        // 缩小时钟生效时也按横屏走，时间和日期都不换行
         // 日期一直是"12月1日 周二"，要不要换行由 tvDate 的 maxLines 按内容决定
-        val portraitFormat = isVerticalLayout && !isRoundScreen
+        val portraitFormat = isVerticalLayout && !isRoundScreen && shrinkClock == 0
         sdfHmsmde = if (portraitFormat && showSeconds) {
             SimpleDateFormat("$hour\nss.M月d日 E")
         } else {
@@ -997,6 +1134,26 @@ class ClockActivity : AppCompatActivity() {
             badgeState = BADGE_STATE_CLOCK
             setBadgeClockVisible(true)
         }
+        updateDrawerValues()
+    }
+
+    /**
+     * 缩小时钟：0→1→2…→10→0，分母是"数字 + 2"。
+     * 缩小之后顶部条收起，歌词没地方显示了，所以顺手把歌词关一次（不锁定，用户还能再打开）。
+     */
+    private fun cycleShrinkClock() {
+        shrinkClock = if (shrinkClock >= 10) 0 else shrinkClock + 1
+        MeSettings.setInt(this, MeSettings.KEY_CLOCK_SHRINK, shrinkClock)
+        if (shrinkClock > 0 && MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
+            MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, false)
+            showLyrics = false
+            MeService.me?.syncLyricsSetting()
+        }
+        // 缩小开关会改变时间/日期要不要换行，格式得跟着重算
+        applyClockTimeFormat()
+        // 圆屏上缩小与否决定上下边距（贴边 / H/8），可用高度跟着变
+        applyRoundVerticalLayout()
+        applyClockTopBarLayout(true)
         updateDrawerValues()
     }
 
@@ -1214,6 +1371,28 @@ class ClockActivity : AppCompatActivity() {
         pendingWallpaperUri = null
         loadClockWallpaper()
         Toast.makeText(this, "壁纸已设置", Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * 恢复默认壁纸：把手动设置的 desk.jpg / desk.mp4 删掉，回到轮换目录或纯背景。
+     * 这两个文件是和 desk 共用的，desk 下次 onResume 会跟着变回默认。
+     */
+    private fun resetWallpaperToDefault() {
+        Thread {
+            try {
+                File(filesDir, "desk.jpg").delete()
+                File(filesDir, "desk.mp4").delete()
+                timeHandler.post {
+                    if (isFinishing) return@post
+                    loadClockWallpaper()
+                    Toast.makeText(this, "已恢复默认壁纸", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                timeHandler.post {
+                    Toast.makeText(this, "恢复默认壁纸失败：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun scheduleHourlyWallpaperUpdates() {
@@ -1632,6 +1811,7 @@ class ClockActivity : AppCompatActivity() {
         )
     }
 
+
     private fun updateMusicProgress(
         seekBar: SeekBar,
         positionView: TextView,
@@ -1709,9 +1889,21 @@ class ClockActivity : AppCompatActivity() {
             }
         }
     }
+    
+    private fun restoreFullscreenAfterTransition() {
+        setFullscreen()
+        window.decorView.removeCallbacks(fullscreenRestoreRunnable)
+        window.decorView.post(fullscreenRestoreRunnable)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) setFullscreen()
+    }
 
     override fun onDestroy() {
         isActivityStarted = false
+        window.decorView.removeCallbacks(fullscreenRestoreRunnable)
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收

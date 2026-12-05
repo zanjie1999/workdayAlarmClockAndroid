@@ -381,6 +381,28 @@ class MeService : Service() {
             MeSettings.setEnabled(this, MeSettings.KEY_DESK_CLOCK, true)
             MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, true)
         }
+        // 圆切屏：物理是圆的、底部被裁掉，系统上报的是长方形，这里替用户把圆屏布局勾上
+        if (isRoundCutScreen()) {
+            MeSettings.setEnabled(this, MeSettings.KEY_ROUND, true)
+        }
+    }
+
+    /**
+     * 圆切屏判定：宽高比落在 (1.0, 1.18] 之间。
+     * 底边切在内接方形那条边上时，高 = W(1 + 1/√2) ≈ 1.17W，留一点余量到 1.18；
+     * 普通 4:3(1.33)、16:10(1.6)、16:9(1.78) 都落在这个区间外。
+     */
+    private fun isRoundCutScreen(): Boolean {
+        val display = (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay
+        val metrics = DisplayMetrics()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            display.getRealMetrics(metrics)
+        } else {
+            display.getMetrics(metrics)
+        }
+        if (metrics.heightPixels <= 0) return false
+        val ratio = metrics.widthPixels.toFloat() / metrics.heightPixels
+        return ratio > 1.0f && ratio <= 1.18f
     }
 
     private fun isLargeLandscapeScreen(): Boolean {

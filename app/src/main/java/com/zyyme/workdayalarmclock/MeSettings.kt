@@ -38,6 +38,8 @@ object MeSettings {
     const val KEY_ROUND = "round"
     // 吧唧模式
     const val KEY_BADGE_MODE = "badge_mode"
+    // 缩小时钟：0 关，1~10 表示时间/日期各占可用高度的 1/(N+2)
+    const val KEY_CLOCK_SHRINK = "clock_shrink"
     // 开机开热点（辅助功能）
     const val KEY_AP = "ap"
     // 自动回到时钟

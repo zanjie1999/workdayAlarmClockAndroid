@@ -13,6 +13,11 @@ class CircularMusicProgressView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
+    companion object {
+        /** 圆环线宽；圆屏缩小时钟的上下边距也用这个值，文字正好压在圆环内侧 */
+        const val STROKE_WIDTH_DP = 15f
+    }
+
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.clockProgressFill)
         style = Paint.Style.STROKE
@@ -21,8 +26,11 @@ class CircularMusicProgressView @JvmOverloads constructor(
     private val arcBounds = RectF()
     private var progressFraction = 0f
 
+    /** 圆环线宽（px），给时钟布局算边距用 */
+    val strokeWidthPx: Float get() = progressPaint.strokeWidth
+
     init {
-        progressPaint.strokeWidth = 15f * resources.displayMetrics.density
+        progressPaint.strokeWidth = STROKE_WIDTH_DP * resources.displayMetrics.density
         visibility = GONE
         isClickable = false
         isFocusable = false

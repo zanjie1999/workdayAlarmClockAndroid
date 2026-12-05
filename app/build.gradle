@@ -12,7 +12,7 @@ android {
         minSdk 14
         targetSdk 32
         versionCode 170
-        versionName "57.0"
+        versionName "57.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
