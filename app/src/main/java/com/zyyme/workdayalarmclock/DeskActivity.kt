@@ -1238,6 +1238,8 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun isAutoWallpaperFile(file: File): Boolean {
+        // macOS 拷贝过来的 ._xxx 是元数据，不是真图
+        if (file.name.startsWith("._")) return false
         return when (file.extension.lowercase(Locale.ROOT)) {
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "mp4" -> true
             else -> false

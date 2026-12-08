@@ -10,8 +10,12 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -31,6 +35,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -87,10 +92,14 @@ class ClockActivity : AppCompatActivity() {
         private const val BADGE_STATE_CLOCK = 1
         private const val BADGE_STATE_PLAYER = 2
 
-        /** 横屏播放浮窗的理想方形边长（dp），短边放不下这个尺寸时干脆铺满 */
+        /** 播放浮窗的理想方形边长（dp），短边放不下这个尺寸时交给小屏分支处理 */
         private const val PLAYER_PANEL_IDEAL_DP = 340f
-        /** 横屏播放浮窗边长相对屏幕短边的最大占比 */
+        /** 播放浮窗边长相对屏幕短边的最大占比 */
         private const val PLAYER_PANEL_SIDE_RATIO = 0.88f
+        /** 短边小于这个 dp 才算"小屏"（手表级），只有这种屏才可能铺满 */
+        private const val PLAYER_PANEL_TINY_DP = 240f
+        /** 长边/短边 不超过这个比例（4:3）才算"比例够正"，够正的小屏才铺满 */
+        private const val PLAYER_PANEL_FULLSCREEN_MAX_ASPECT = 4f / 3f
 
         /** 确认键长按打开抽屉的判定时长，和在 desk 上打开菜单一致 */
         private const val CONFIRM_LONG_PRESS_DELAY_MS = 900L
@@ -154,6 +163,9 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var playerPanel: LinearLayout
     private lateinit var tvSongName: TextView
     private lateinit var playButton: ImageView
+    /** 圆屏用的圆形遮罩，颜色和 bg_player_panel 一致 */
+    private val roundPanelMask by lazy { CircleMaskDrawable(0x99000000.toInt()) }
+    private var roundPanelMaskApplied = false
     /** 时间层和播放器共用这一个计时器，超时一起收 */
     private val overlayAutoHideRunnable = Runnable { hideTransientUi() }
 
@@ -730,34 +742,65 @@ class ClockActivity : AppCompatActivity() {
         setBadgeClockVisible(!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
     }
 
-    /** 播放器面板：屏幕小到放不下方形浮窗时直接铺满不留边距，圆屏也是铺满 */
+    /**
+     * 播放器面板：只有"手表级小屏 + 比例不超过 4:3"才铺满；其余一律方形浮窗。
+     * 比例按分辨率的长短边算，和屏幕方向无关，横竖屏结果一致。
+     */
     private fun applyPlayerPanelLayout() {
-        if (!::playerPanel.isInitialized || contentWidth <= 0 || contentHeight <= 0) return
+        if (!::playerPanel.isInitialized || !::playerOverlay.isInitialized ||
+            contentWidth <= 0 || contentHeight <= 0
+        ) return
         val density = resources.displayMetrics.density
+        val shortSidePx = minOf(contentWidth, contentHeight)
+        val longSidePx = maxOf(contentWidth, contentHeight)
+        val shortSideDp = shortSidePx / density
+        val longByShort = longSidePx.toFloat() / shortSidePx
+        val tinyScreen = shortSideDp < PLAYER_PANEL_TINY_DP
         val panelWidth: Int
         val panelHeight: Int
-        if (isRoundScreen) {
+        if (tinyScreen && longByShort <= PLAYER_PANEL_FULLSCREEN_MAX_ASPECT) {
+            // 又小又接近正方：再留边距没意义，直接铺满
             panelWidth = contentWidth
             panelHeight = contentHeight
+        } else if (tinyScreen) {
+            // 小屏但比例很偏（长条屏）：方形边长吃满短边，铺满会被拉得很抽象
+            panelWidth = shortSidePx
+            panelHeight = shortSidePx
         } else {
-            // 横竖屏统一：浮窗是正方形，短边按 dpi 换算成 dp 后，边长取"短边占比"和理想边长的较小值。
-            // 短边连理想边长都放不下，再留边距就没意义了，直接铺满
-            val shortSidePx = minOf(contentWidth, contentHeight)
-            val shortSideDp = shortSidePx / density
-            if (shortSideDp < PLAYER_PANEL_IDEAL_DP) {
-                panelWidth = contentWidth
-                panelHeight = contentHeight
-            } else {
-                val sideDp = minOf(shortSideDp * PLAYER_PANEL_SIDE_RATIO, PLAYER_PANEL_IDEAL_DP)
-                panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
-                panelHeight = panelWidth
-            }
+            // 大屏走旧公式：边长取"短边占比"和理想边长的较小值
+            val sideDp = minOf(shortSideDp * PLAYER_PANEL_SIDE_RATIO, PLAYER_PANEL_IDEAL_DP)
+            panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
+            panelHeight = panelWidth
         }
-        val lp = playerPanel.layoutParams
+        val lp = playerPanel.layoutParams as FrameLayout.LayoutParams
+        // 圆屏：全部按当前 activity 坐标算——假设是个完整的圆（直径 = 当前宽度、顶对齐当前顶部），
+        // 内容跟着圆心走（圆心在 宽/2）；屏幕比圆矮时圆被切没关系，但内容不能被切，最多压到当前底边为止
+        val wantGravity = if (isRoundScreen) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+        val wantTopMargin = if (isRoundScreen) {
+            (contentWidth / 2 - panelHeight / 2)
+                .coerceIn(0, (contentHeight - panelHeight).coerceAtLeast(0))
+        } else 0
+        var lpChanged = lp.gravity != wantGravity || lp.topMargin != wantTopMargin
+        if (lpChanged) {
+            lp.gravity = wantGravity
+            lp.topMargin = wantTopMargin
+        }
         if (lp.width != panelWidth || lp.height != panelHeight) {
             lp.width = panelWidth
             lp.height = panelHeight
-            playerPanel.layoutParams = lp
+            lpChanged = true
+        }
+        if (lpChanged) playerPanel.layoutParams = lp
+        // 圆屏把圆遮罩挂在整屏的遮罩层上（圆以屏幕为基准画，面板只是落在圆里），非圆屏还是 XML 的圆角矩形
+        if (isRoundScreen != roundPanelMaskApplied) {
+            if (isRoundScreen) {
+                playerOverlay.background = roundPanelMask
+                playerPanel.background = null
+            } else {
+                playerOverlay.background = null
+                playerPanel.setBackgroundResource(R.drawable.bg_player_panel)
+            }
+            roundPanelMaskApplied = isRoundScreen
         }
         // 圆屏四个角在屏幕外，上下多留一点，别让歌名和音量键被切掉
         val horizontalPadding = (panelWidth * if (isRoundScreen) 0.06f else 0.07f).toInt()
@@ -1431,6 +1474,8 @@ class ClockActivity : AppCompatActivity() {
     }
 
     private fun isAutoWallpaperFile(file: File): Boolean {
+        // macOS 拷贝过来的 ._xxx 是元数据，不是真图
+        if (file.name.startsWith("._")) return false
         return when (file.extension.lowercase(Locale.ROOT)) {
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "mp4" -> true
             else -> false
@@ -2121,5 +2166,34 @@ class ClockActivity : AppCompatActivity() {
             }
 
         }
+    }
+
+    /**
+     * 圆屏的圆遮罩，挂在整屏的 playerOverlay 上，所有尺寸都取当前 activity 坐标（与物理朝向无关）：
+     * 直径 = 当前宽度 × 0.88，顶部再留 (1-0.88)/2 × 当前宽度，
+     * 当前屏幕比圆矮时只在当前底边被裁。用 shape=oval 会被拉成椭圆，所以自己画。
+     */
+    private class CircleMaskDrawable(color: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+
+        override fun draw(canvas: Canvas) {
+            val diameter = bounds.width() * ClockActivity.PLAYER_PANEL_SIDE_RATIO
+            if (diameter <= 0f) return
+            val top = bounds.top + bounds.width() * (1f - ClockActivity.PLAYER_PANEL_SIDE_RATIO) / 2f
+            canvas.drawCircle(bounds.exactCenterX(), top + diameter / 2f, diameter / 2f, paint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 }
