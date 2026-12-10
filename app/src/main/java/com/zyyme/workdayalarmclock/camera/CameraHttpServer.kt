@@ -55,7 +55,14 @@ internal class CameraHttpServer(
     private val framebufferFrame: (ByteArray, Int) -> Unit,
     private val framebufferStreamState: (Boolean) -> Unit,
     /** 麦克风被小智对话占用时返回 true，此时 /aac 不可用 */
-    private val micBlocked: () -> Boolean = { false }
+    private val micBlocked: () -> Boolean = { false },
+    /**
+     * `/aac` 要开麦前调用：让常驻的待机语音唤醒把麦克风让出来。
+     * 它停 AudioRecord 是异步的，所以调用之后还得重试，不能指望下一次就能开。
+     */
+    private val onAudioMicNeeded: () -> Unit = {},
+    /** `/aac` 的麦克风放掉了（推流结束 / 被会话踢掉 / 开麦失败），该还给待机监听 */
+    private val onAudioMicReleased: () -> Unit = {}
 ) {
     companion object {
         const val PORT = 8880
@@ -65,6 +72,12 @@ internal class CameraHttpServer(
 
         /** 最后一路客户端断开后相机继续保持的时长，OBS自动重连默认10秒，这里给到15秒 */
         private const val CAMERA_WARM_KEEP_MS = 15_000L
+
+        /** /aac 开麦克风的最多尝试次数：待机监听让麦 + AudioRecord 异步 release，基本要等一轮 */
+        private const val AUDIO_START_ATTEMPTS = 3
+
+        /** 每次重试之间等多久 */
+        private const val AUDIO_START_RETRY_MS = 200L
     }
 
     private val appContext = context.applicationContext
@@ -1294,13 +1307,18 @@ internal class CameraHttpServer(
                 }
             }
 
-            val pipeline = AacAudioPipeline(log, autoGain)
-            if (!pipeline.start()) {
-                pipeline.stop()
+            // 待机语音唤醒常驻占着麦克风，这里自己再开一个 AudioRecord 一定失败：
+            // 先让它把麦让出来，再带着重试去开（它 release 是异步的）
+            onAudioMicNeeded()
+            val pipeline = startAudioPipelineWithRetry(autoGain)
+            if (pipeline == null) {
+                // 拿不到麦就把借条还回去，不然待机监听会一直哑着
+                onAudioMicReleased()
                 return null
             }
             if (!running.get()) {
                 pipeline.stop()
+                onAudioMicReleased()
                 return null
             }
             synchronized(stateLock) {
@@ -1310,6 +1328,27 @@ internal class CameraHttpServer(
             acquireStreamLocks()
             return pipeline
         }
+    }
+
+    /**
+     * 开 `/aac` 的采集管线。第一次基本必然失败：待机监听刚被告知让麦，
+     * 但 AudioRecord 是采集线程在退出时异步 release 的，所以隔一会儿重开一次。
+     */
+    private fun startAudioPipelineWithRetry(autoGain: Boolean): AacAudioPipeline? {
+        for (attempt in 1..AUDIO_START_ATTEMPTS) {
+            val pipeline = AacAudioPipeline(log, autoGain)
+            if (pipeline.start()) return pipeline
+            pipeline.stop()
+            if (!running.get() || attempt == AUDIO_START_ATTEMPTS) return null
+            log("/aac 麦克风还没让出来（尝试 $attempt/$AUDIO_START_ATTEMPTS），${AUDIO_START_RETRY_MS}ms 后重试")
+            try {
+                Thread.sleep(AUDIO_START_RETRY_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+        return null
     }
 
     private fun releaseAudioClient(socket: Socket, pipeline: AacAudioPipeline?) {
@@ -1326,6 +1365,8 @@ internal class CameraHttpServer(
             if (shouldStop) {
                 pipeline.stop()
                 releaseStreamLocks()
+                // 最后一路走了：麦克风还给待机语音唤醒
+                onAudioMicReleased()
             }
         }
     }
@@ -1353,6 +1394,9 @@ internal class CameraHttpServer(
             session.first?.let { pipeline ->
                 pipeline.stop()
                 releaseStreamLocks()
+                // 借条要还：这会儿小智会话已经起来了，待机监听自己会判断不该开麦，
+                // 不还的话它就一直顶着 micLent 哑着，会话结束也恢复不了
+                onAudioMicReleased()
             }
         }
     }

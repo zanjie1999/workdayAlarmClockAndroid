@@ -885,7 +885,9 @@ class MeService : Service() {
                     requestScreenOff()
                 }
             },
-            { XiaozhiAssistant.isSessionActive() }
+            { XiaozhiAssistant.isSessionActive() },
+            { XiaozhiAssistant.lendIdleMicForAac() },
+            { XiaozhiAssistant.returnIdleMicFromAac() }
         ).also { cameraHttpServer = it }
         server.start(MeSettings.getCameraPassword(this))
     }

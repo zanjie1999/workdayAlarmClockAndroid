@@ -127,8 +127,9 @@ class XiaozhiAudioCapture(
             onError("麦克风不可用（缓冲区参数不被支持）")
             return false
         }
-        // 至少给 1 秒：系统调度抖动时先攒着，真正抗抖动的是下面的 segments 队列
-        val bufferSize = maxOf(minBuffer * 2, SAMPLE_RATE * 2)
+        // 采集缓冲只留 [CAPTURE_BUFFER_MS]：这块缓冲就是延迟的下限，读得慢了 HAL 覆盖最旧的，
+        // 不能低于 minBuffer*2：老机器上 minBuffer 本身就可能 40~80ms，给小了构造直接抛异常
+        val bufferSize = maxOf(minBuffer * 2, SAMPLE_RATE * 2 * CAPTURE_BUFFER_MS / 1000)
         val recorder = try {
             @Suppress("DEPRECATION")
             AudioRecord(
@@ -369,8 +370,10 @@ class XiaozhiAudioCapture(
      * 放在采集线程上是刻意的：待机监听的实例根本没建编码线程（`encode = false`），
      * 挂到编码线程上就只剩会话能享受，唤醒那边还是原始音频。
      *
-     * 代价是采集线程每一段多了几毫秒：GTCRN 在 A7 上 RTF 大约 0.1，20ms 的数据算 2ms 上下，
-     * AudioRecord 的缓冲有 1 秒，这点抖动吃得下。
+     * 代价是采集线程每一段多了几毫秒：GTCRN 在 A7 上 RTF 大约 0.1，20ms 的数据算 2ms 上下。
+     * 但要注意这段耗时是**串在 read 和入队之间**的，算力吃紧（唤醒 KWS 同时在跑）时它会直接变成
+     * 上行延迟——[CAPTURE_BUFFER_MS] 只留了 200ms，慢机器上偶发丢帧是预期内的，
+     * 日志里的「实收率」「丢N段」就是拿来看这个的。
      */
     private fun processInPlace(samples: ShortArray, length: Int) {
         if (!aiDenoise && gain == null) return
@@ -497,8 +500,17 @@ class XiaozhiAudioCapture(
         /** 每次 read 取 20ms，帧切分交给 chunker */
         private const val READ_SAMPLES = SAMPLE_RATE / 50
 
-        /** 转运队列容量：64 段 * 20ms ≈ 1.3 秒的蓄水池 */
-        private const val SEGMENT_QUEUE_CAPACITY = 64
+        /**
+         * AudioRecord 采集缓冲的时长。**这就是上行延迟的硬下限**。
+         */
+        private const val CAPTURE_BUFFER_MS = 200
+
+        /**
+         * 转运队列容量：12 段 * 20ms ≈ 240ms。
+         * 编码/发网络跟不上时丢最旧的一段，保证送出去的一直是"最近的语音"，
+         * 同时把「队列积压」这一段的延迟也钉在 240ms。
+         */
+        private const val SEGMENT_QUEUE_CAPACITY = 12
 
         /** 编码线程等新数据的超时，用来定期检查 running */
         private const val WORKER_POLL_MS = 100L

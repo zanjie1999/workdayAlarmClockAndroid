@@ -92,6 +92,13 @@ object XiaozhiAssistant {
     private var idleSignature: String? = null
     /** 待机监听这次是不是自己切了通话音频模式（降噪开时） */
     private var idleVoiceMode = false
+    /**
+     * 麦克风临时借给摄像头 `/aac` 推流：期间待机监听一律不碰麦克风。
+     * 只有一个麦克风，`/aac` 那一路（44.1kHz）自己开 AudioRecord，跟待机监听抢不过，
+     * 表现就是网页一拉流就报「麦克风录音启动失败」。
+     */
+    @Volatile
+    private var micLent = false
     /** 语音唤醒是否启用（模块开 + 开关开）。会话期间录音要不要留着也看它 */
     @Volatile
     private var wakeEnabled = false
@@ -930,10 +937,41 @@ object XiaozhiAssistant {
             return
         }
         val wanted = config.enabled && MeSettings.isXiaozhiVoiceWake(ctx)
-        if (wanted && !sessionActive) {
+        // micLent：麦克风借给 /aac 了，待机监听这会儿不能开麦（推流结束会自己还回来）
+        if (wanted && !sessionActive && !micLent) {
             startIdleListening()
         } else {
             stopIdleListening(releaseEngine = !wanted)
+        }
+    }
+
+    // ---------------------------------------------------------------- 麦克风外借给 /aac
+
+    /**
+     * 摄像头网页要开 `/aac`：待机监听把麦克风让出来。
+     *
+     * 引擎不释放（[stopIdleListening] 传 `releaseEngine = false`），还回来时直接重开录音就行。
+     * 不能在这儿同步等：采集线程是异步释放 AudioRecord 的，所以调用方要自己留重试余量。
+     */
+    fun lendIdleMicForAac() {
+        post {
+            if (idleCapture == null) return@post
+            micLent = true
+            stopIdleListening(releaseEngine = false)
+            log("麦克风借给 /aac 推流")
+        }
+    }
+
+    /**
+     * `/aac` 推流结束（或被会话踢掉）：把麦克风还回来。
+     * 走的是和别处同一个判定，会话正开着就什么都不做，不会把会话的麦抢走。
+     */
+    fun returnIdleMicFromAac() {
+        post {
+            if (!micLent) return@post
+            micLent = false
+            applyIdleListening()
+            log("麦克风从 /aac 收回")
         }
     }
 

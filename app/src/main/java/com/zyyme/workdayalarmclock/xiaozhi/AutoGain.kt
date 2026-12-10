@@ -17,7 +17,8 @@ import kotlin.math.tanh
  * - 只在判为语音的帧更新增益：安静时不动，噪声不会把增益一路拉来拉去（普通峰值 AGC 的通病）；
  * - 噪声底用「掉下去立刻跟、往上爬极慢」的最小值跟踪，空调/风扇这种稳态噪声会被认成底噪，
  *   而不是被当成语音；
- * - 升快降慢，每帧只挪一小步、帧内线性过渡，听不出台阶也不会泵动；
+ * - 升慢降快：需要更多增益时每帧只挪一小步（护住安静段的底噪），需要更少增益时立刻让路——
+ * - **每帧按峰值反推增益上限**：`峰值 + 增益 <= [PEAK_CEILING_DB]`，超了当场钳下来、不等爬坡。
  * - 只提不降（增益 >= 0dB），压峰值交给末端软限幅——硬削在 Opus 里会变成刺耳的爆音。
  *
  * 成本：每 20ms 帧一次 sqrt/log，每样本一次乘加，A7 上可以忽略。
@@ -36,6 +37,9 @@ class AutoGain {
     private var noiseFloorDb = 0f
     private var started = false
 
+    /** 本帧峰值（dBFS，取绝对值最大），[levelOf] 顺手算出来给峰值钳制用 */
+    private var framePeakDb = SILENCE_DB
+
     /** 第一次收敛前直接跳到目标值：会话开头第一句不该被 400ms 的爬坡闷掉半截 */
     private var converged = false
 
@@ -46,13 +50,18 @@ class AutoGain {
         applyGain(samples, length)
     }
 
-    /** 一段的 RMS 折算成 dBFS */
+    /** 一段的 RMS 折算成 dBFS，同时把峰值留在 [framePeakDb] */
     private fun levelOf(samples: ShortArray, length: Int): Float {
         var sum = 0.0
+        var peak = 0
         for (i in 0 until length) {
-            val v = samples[i] / 32768.0
+            val raw = samples[i].toInt()
+            val abs = if (raw < 0) -raw else raw
+            if (abs > peak) peak = abs
+            val v = raw / 32768.0
             sum += v * v
         }
+        framePeakDb = if (peak < 1) SILENCE_DB else (20.0 * log10(peak / 32768.0)).toFloat()
         val rms = sqrt(sum / length)
         if (rms < 1e-6) return SILENCE_DB
         return (20.0 * log10(rms)).toFloat()
@@ -70,13 +79,18 @@ class AutoGain {
             noiseFloorDb = minOf(levelDb, noiseFloorDb + NOISE_RISE_DB)
         }
         // 只有明显高于噪声底才当人在说话，安静段的电平不参与增益计算
-        if (levelDb <= noiseFloorDb + SPEECH_MARGIN_DB) return
-        val target = (TARGET_DB - levelDb).coerceIn(0f, MAX_GAIN_DB)
-        gainDb = when {
-            !converged -> target.also { converged = true }
-            target > gainDb -> minOf(target, gainDb + ATTACK_STEP_DB)
-            else -> maxOf(target, gainDb - RELEASE_STEP_DB)
+        if (levelDb > noiseFloorDb + SPEECH_MARGIN_DB) {
+            val target = (TARGET_DB - levelDb).coerceIn(0f, MAX_GAIN_DB)
+            gainDb = when {
+                !converged -> target.also { converged = true }
+                target > gainDb -> minOf(target, gainDb + RISE_STEP_DB)
+                else -> maxOf(target, gainDb - FALL_STEP_DB)
+            }
         }
+        // 峰值钳制：不管这一帧被判成语音还是音乐，乘上增益之后的峰值都不许越过天花板。
+        // 放在爬坡之后、应用之前，所以是「当场」生效，最多影响当前帧的 20ms 过渡。
+        val byPeak = (PEAK_CEILING_DB - framePeakDb).coerceIn(0f, MAX_GAIN_DB)
+        if (byPeak < gainDb) gainDb = byPeak
     }
 
     private fun applyGain(samples: ShortArray, length: Int) {
@@ -90,11 +104,14 @@ class AutoGain {
             }
             return
         }
-        // 帧内线性过渡，避免每帧一个台阶
-        val step = (to - from) / length
+        // 帧内过渡，避免每帧一个台阶。
+        // 降增益是「快攻」：5ms 就压到位，剩下大半个帧已经是新增益——峰值钳制只可能伤到开头这几毫秒。
+        // 升增益还是铺满整帧，爬坡本来就慢，铺开更不容易听出台阶。
+        val rampSamples = if (to < from) (length / 4).coerceAtLeast(1) else length
+        val step = (to - from) / rampSamples
         var gain = from
         for (i in 0 until length) {
-            gain += step
+            if (i < rampSamples) gain += step
             samples[i] = toShort(samples[i] / 32768f * gain)
         }
     }
@@ -124,11 +141,20 @@ class AutoGain {
         /** 最大提升。裸麦可能只有 -40dBFS，得留够 */
         private const val MAX_GAIN_DB = 30f
 
-        /** 每个 20ms 帧最多升多少 dB */
-        private const val ATTACK_STEP_DB = 1.5f
+        /** 每个 20ms 帧最多升多少 dB（75dB/s）。升慢一点，安静段的底噪不会被一波一波泵起来 */
+        private const val RISE_STEP_DB = 1.5f
 
-        /** 每个 20ms 帧最多降多少 dB（降得慢，句间停顿不把增益抽回去） */
-        private const val RELEASE_STEP_DB = 0.25f
+        /**
+         * 每个 20ms 帧最多降多少 dB（150dB/s）。
+         * 这段时间里人声全部带着几十 dB 的增益进软限幅，就是那个「爆」。
+         */
+        private const val FALL_STEP_DB = 3f
+
+        /**
+         * 输出峰值的上限（dBFS）。每帧用「天花板 - 本帧峰值」反推最大可用增益，
+         * 超过就当场钳住。留 3dB 余量给帧内过渡和 Opus 的编码过冲。
+         */
+        private const val PEAK_CEILING_DB = -3f
 
         /** 噪声底每帧最多爬多少 dB（20ms 一帧 → 约 1dB/s） */
         private const val NOISE_RISE_DB = 0.02f
