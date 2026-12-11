@@ -47,7 +47,7 @@ object XiaozhiMcp {
 播放默认歌单：1key
 播放歌曲：playmusic {歌曲id}
 收到明确的歌曲id时直接执行 playmusic {歌曲id}，不要先查询或搜索歌曲信息，接口不互通
-搜索播放：search {关键词}（用户只说歌名或歌手、没有给歌曲id时用它）
+搜索播放：search {关键词}（用户只说歌名或歌手、没有给歌曲id时用它，搜索后会自动播放）
 播放歌单：playlist {歌单id}
 播放链接：play {音频url}
 暂停播放：pause

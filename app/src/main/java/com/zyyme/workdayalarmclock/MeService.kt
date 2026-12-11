@@ -2685,18 +2685,14 @@ class MeService : Service() {
     }
 
     private fun requestTrackChange(action: String) {
-        // 停止键：开了「触发智能启停」就整件事交给小智，按会话状态决定 唤醒 / 结束 / 打断
-        if (action == "stop" && MeSettings.xiaozhiEnabled &&
-            MeSettings.isXiaozhiSmartToggle(this) && XiaozhiAssistant.smartToggle()
-        ) {
-            print2LogView("停止键 智能启停")
-            return
-        }
-        // 任何来源（按钮/媒体控件）的停止，只要已经处于停止态且小智开启，就用唤醒小智代替stop
+        // 停止键：正在播放就先照常停止，只有已经停下来了才轮到小智
+        // 开了「触发智能启停」时，这一下按会话状态决定 唤醒 / 结束 / 打断
         if (action == "stop" && isStop && MeSettings.xiaozhiEnabled) {
-            print2LogView("停止状态下 唤醒小智")
-            XiaozhiAssistant.start()
-            return
+            print2LogView(
+                if (MeSettings.isXiaozhiSmartToggle(this)) "停止状态下 触发智能启停"
+                else "停止状态下 唤醒小智"
+            )
+            if (XiaozhiAssistant.smartToggle()) return
         }
         clearLyrics()
         runOnPlaybackThread {

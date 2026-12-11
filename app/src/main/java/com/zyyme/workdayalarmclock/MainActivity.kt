@@ -1401,7 +1401,7 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(smartToggleSwitch)
         container.addView(TextView(this).apply {
-            text = "/ai、语音AI、停止键：没在对话时是唤醒，聆听时是结束，其余状态是打断"
+            text = "待机时开始，聆听时结束，说话时打断"
             textSize = 12f
             setPadding(0, dp(2), 0, dp(6))
         })
