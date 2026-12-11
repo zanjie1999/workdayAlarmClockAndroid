@@ -235,7 +235,8 @@ object XiaozhiAssistant {
             autoGain = MeSettings.isXiaozhiAutoGain(ctx),
             aiDenoise = MeSettings.isXiaozhiAiDenoise(ctx),
             allowPhoto = MeSettings.isXiaozhiAllowPhoto(ctx),
-            talkInterrupt = MeSettings.isXiaozhiTalkInterrupt(ctx)
+            talkInterrupt = MeSettings.isXiaozhiTalkInterrupt(ctx),
+            smartToggle = MeSettings.isXiaozhiSmartToggle(ctx)
         )
         config = cfg
         talkInterruptOn = cfg.talkInterrupt
@@ -282,10 +283,35 @@ object XiaozhiAssistant {
         return true
     }
 
+    /**
+     * 智能启停触发口：`/ai`、语音 AI、停止键共用。
+     *
+     * 开关关掉时等价于 [start]（唤醒 / 会话中打断），三个来源的行为和以前完全一样；
+     * 开关打开后按会话状态分：
+     * - 没在对话 → 唤醒
+     * - 聆听中 → 结束会话
+     * - 其他状态（思考 / 播报 / 连接中）→ 打断
+     *
+     * 语音唤醒（唤醒词）不经过这里，行为不受这个开关影响。
+     *
+     * 返回 false 表示这次不该被消费（未启用 / 无权限），宿主落回原逻辑。
+     */
+    fun smartToggle(hint: String? = null, chime: Boolean = false): Boolean {
+        if (!config.enabled) return false
+        val ctx = appContext ?: return false
+        if (!hasRecordPermission(ctx)) {
+            status("需要麦克风权限")
+            return false
+        }
+        if (chime || MeSettings.isEnabled(ctx, MeSettings.KEY_NO_SCREEN)) wakeChimePending = true
+        post { if (config.smartToggle) onSmartTrigger(hint) else onTrigger(hint) }
+        return true
+    }
+
     /** Go 侧将来的触发口：AI 或 AI 文本 */
     fun onPipeCommand(argument: String) {
         val hint = argument.trim()
-        if (!start(hint.ifEmpty { null }, chime = true)) {
+        if (!smartToggle(hint.ifEmpty { null }, chime = true)) {
             log("请先启用小智AI")
         }
     }
@@ -400,6 +426,23 @@ object XiaozhiAssistant {
             interruptInternal()
         } else {
             beginSession(hint)
+        }
+    }
+
+    /**
+     * 智能启停：没在对话就唤醒，聆听中结束，其他状态打断。
+     * 连接中/握手中没有可打断的东西，[interruptInternal] 自己会忽略（和双击一致）。
+     */
+    private fun onSmartTrigger(hint: String?) {
+        if (!stateMachine.isActive) {
+            beginSession(hint)
+            return
+        }
+        // 唤醒提示音只在「这次要开口」时响，结束/打断没必要再响一声
+        if (wakeChimePending) wakeChimePending = false
+        when (stateMachine.state) {
+            XiaozhiStateMachine.State.LISTENING -> stopInternal("智能启停：结束对话")
+            else -> interruptInternal()
         }
     }
 

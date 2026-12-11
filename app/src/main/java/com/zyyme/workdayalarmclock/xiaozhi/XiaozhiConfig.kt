@@ -29,7 +29,12 @@ data class XiaozhiConfig(
      * 录音在 THINKING/SPEAKING 期间保持常开，只是不发上行帧；靠 HAL 的 AEC 压掉 TTS 回声，
      * 所以实际只在「麦克风降噪」打开时才有效，但不限制。
      */
-    val talkInterrupt: Boolean = false
+    val talkInterrupt: Boolean = false,
+    /**
+     * 触发智能启停：/ai、语音AI、停止键 按会话状态决定动作
+     * （没在对话=唤醒，聆听中=结束，其余状态=打断）。语音唤醒不受影响。
+     */
+    val smartToggle: Boolean = false
 ) {
     companion object {
         const val DEFAULT_OTA_URL = "https://api.tenclass.net/xiaozhi/ota/"

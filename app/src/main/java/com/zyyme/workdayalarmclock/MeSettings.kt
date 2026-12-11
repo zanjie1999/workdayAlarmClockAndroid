@@ -134,6 +134,8 @@ object MeSettings {
     const val KEY_XIAOZHI_VOICEWAKE = "xiaozhi_voicewake"
     // 小智说话打断
     const val KEY_XIAOZHI_TALK_INTERRUPT = "xiaozhi_talk_interrupt"
+    // 触发智能启停：/ai、语音AI、停止键 按会话状态决定 唤醒/结束/打断
+    const val KEY_XIAOZHI_SMART_TOGGLE = "xiaozhi_smart_toggle"
     // 小智唤醒词（多行）
     const val KEY_XIAOZHI_WAKE_KEYWORDS = "xiaozhi_wake_keywords"
     // 小智唤醒阈值（越小越灵敏 0-1小数）
@@ -164,7 +166,7 @@ object MeSettings {
         KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
-        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE
+        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE
     )
 
     private val INT_KEYS = setOf(
@@ -621,6 +623,17 @@ object MeSettings {
 
     fun setXiaozhiTalkInterrupt(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_XIAOZHI_TALK_INTERRUPT, enabled)
+
+    /**
+     * 触发智能启停：开了以后 /ai、语音AI、停止键 不再只是「唤醒/打断」，
+     * 而是按会话状态来：没在对话=唤醒，聆听中=结束，其余状态=打断。
+     * 语音唤醒的触发方式不受影响（默认关）。
+     */
+    fun isXiaozhiSmartToggle(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_XIAOZHI_SMART_TOGGLE, false)
+
+    fun setXiaozhiSmartToggle(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_XIAOZHI_SMART_TOGGLE, enabled)
 
     /** 语音唤醒词的原始文本（一行一个，sherpa 拼音 token 格式），在插件的设置界面里改 */
     fun getXiaozhiWakeKeywords(context: Context): String =

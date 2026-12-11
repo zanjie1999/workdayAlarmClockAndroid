@@ -1394,6 +1394,18 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(autoContinueSwitch)
 
+        val smartToggleSwitch = Switch(this).apply {
+            text = "触发智能启停"
+            isChecked = MeSettings.isXiaozhiSmartToggle(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(smartToggleSwitch)
+        container.addView(TextView(this).apply {
+            text = "/ai、语音AI、停止键：没在对话时是唤醒，聆听时是结束，其余状态是打断"
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
         val pauseMediaSwitch = Switch(this).apply {
             text = "对话时暂停音乐"
             isChecked = MeSettings.isXiaozhiPauseMedia(this@MainActivity)
@@ -1561,8 +1573,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("保存") { _, _ ->
                 saveXiaozhiSettings(
                     deviceIdInput, wsInput, tokenInput, silenceInput,
-                    autoContinueSwitch, pauseMediaSwitch, micDenoiseSwitch, autoGainSwitch,
-                    aiDenoiseSwitch, allowPhotoSwitch,
+                    autoContinueSwitch, smartToggleSwitch, pauseMediaSwitch, micDenoiseSwitch,
+                    autoGainSwitch, aiDenoiseSwitch, allowPhotoSwitch,
                     voiceWakeSwitch, talkInterruptSwitch, wakeDenoiseSwitch,
                     wakeKeywordsInput, wakeSensitivityBar
                 )
@@ -1621,6 +1633,7 @@ class MainActivity : AppCompatActivity() {
         tokenInput: EditText,
         silenceInput: EditText,
         autoContinueSwitch: Switch,
+        smartToggleSwitch: Switch,
         pauseMediaSwitch: Switch,
         micDenoiseSwitch: Switch,
         autoGainSwitch: Switch,
@@ -1644,6 +1657,7 @@ class MainActivity : AppCompatActivity() {
             silenceInput.text.toString().toIntOrNull() ?: MeSettings.DEFAULT_XIAOZHI_SILENCE_TIMEOUT
         )
         MeSettings.setXiaozhiAutoContinue(this, autoContinueSwitch.isChecked)
+        MeSettings.setXiaozhiSmartToggle(this, smartToggleSwitch.isChecked)
         MeSettings.setXiaozhiPauseMedia(this, pauseMediaSwitch.isChecked)
         MeSettings.setXiaozhiMicDenoise(this, micDenoiseSwitch.isChecked)
         MeSettings.setXiaozhiAutoGain(this, autoGainSwitch.isChecked)
