@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.MeYsLed
@@ -819,6 +820,30 @@ object XiaozhiAssistant {
             deviceStatus = { host?.deviceStatusJson() ?: "设备未就绪" },
             capturePhoto = { question, cameraIndex, visionUrl, visionToken ->
                 host?.capturePhoto(question, cameraIndex, visionUrl, visionToken)
+            },
+            listApps = { host?.listApps() ?: "设备未就绪" },
+            openApp = { packageName ->
+                log("打开应用 $packageName")
+                host?.openApp(packageName) ?: "设备未就绪"
+            },
+            openClock = {
+                log("回到时钟")
+                host?.openClock() ?: "设备未就绪"
+            },
+            // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
+            allowScreen = MeAccessibilityService.isRunning,
+            screenDump = { host?.screenDump() ?: "设备未就绪" },
+            screenTap = { index ->
+                log("读屏点击 $index")
+                host?.screenTap(index) ?: "设备未就绪"
+            },
+            screenScroll = { index, forward ->
+                log("读屏滚动 $index ${if (forward) "down" else "up"}")
+                host?.screenScroll(index, forward) ?: "设备未就绪"
+            },
+            screenKey = { key ->
+                log("读屏按键 $key")
+                host?.screenKey(key) ?: "设备未就绪"
             }
         )
         // 网关只在设备声明了 me.xiaozhi/vision 后才下发地址，打出来方便排查拍照为什么不可用

@@ -2,6 +2,7 @@ package com.zyyme.workdayalarmclock
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,10 +29,26 @@ class MeAccessibilityService : AccessibilityService() {
 
         // 从命中的文字往上找可操作容器，最多找几层
         private const val AP_ROW_MAX_DEPTH = 6
-
         // 一行的子节点数上限。往上爬到列表容器时子节点会很多，
         // 那种容器里「含开关」的点是别的行的，不能认
         private const val AP_ROW_MAX_CHILDREN = 12
+
+        // DUMPUI：一次最多导出多少条（模型读得动的量级）、最多遍历多少节点、文本截断长度
+        private const val DUMP_MAX_ITEMS = 80
+        private const val DUMP_MAX_VISITED = 3000
+        private const val DUMP_TEXT_MAX = 40
+        private const val DUMP_SUB_MAX = 60
+
+        // 副文本最多拼几段（段间用 · 分隔），再多就是噪音
+        private const val DUMP_SUB_SEGMENTS = 2
+
+        // 找可滚祖先最多往上爬几层
+        private const val SCROLL_MAX_PARENT_DEPTH = 8
+
+        // 拼子树文本时的层数上限，防止为了一条记录走遍整棵树
+        private const val DUMP_SUB_MAX_DEPTH = 6
+
+        private val WHITESPACE = Regex("\\s+")
 
         /** 服务是否在运行，自动更新据此决定走不走无障碍 */
         @Volatile
@@ -226,6 +243,309 @@ class MeAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    /**
+     * 导出当前界面的可点节点清单，一行一条：
+     * `序号|主文本|类型|副文本|bounds中心点|可用动作`
+     *
+     * 只收「能点的」（clickable / checkable / editable / scrollable / 带 CLICK 动作），
+     * 并丢掉和父节点或整屏 bounds 完全重合、又没有文本的容器，
+     * 否则每个界面第一条都是那个整屏根布局。
+     *
+     * 节点查询是 IPC，可以在任意线程调；辅助功能没连上就返回一句原因。
+     */
+    fun dumpClickableNodes(): List<String> {
+        val out = ArrayList<String>()
+        val error = forEachActionable { index, node, mainText, bounds ->
+            out.add(buildDumpLine(index, node, mainText, bounds))
+            out.size >= DUMP_MAX_ITEMS
+        }
+        return if (error != null) listOf(error) else out
+    }
+
+    /**
+     * 点清单里的第 [index] 条。
+     * 序号是「这一次遍历」的编号，和 [dumpClickableNodes] 完全同一套规则，
+     * 所以界面一变序号就全变了，上游要重新 dump 后再点。
+     */
+    fun tapNode(index: Int): String {
+        var result: String? = null
+        val error = forEachActionable { current, node, mainText, _ ->
+            if (current == index) {
+                result = clickNode(node, mainText)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 表示往后翻（看下面的内容） */
+    fun scrollNode(index: Int, forward: Boolean): String {
+        var result: String? = null
+        val error = forEachActionable { current, node, _, _ ->
+            if (current == index) {
+                result = scrollFrom(node, forward)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    /** back / home / recents 这类全局动作，不依赖屏幕上的任何节点 */
+    fun performGlobalKey(name: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN) {
+            return "系统版本太低，不支持全局动作"
+        }
+        val key = name.trim().lowercase()
+        val action = when (key) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents" -> GLOBAL_ACTION_RECENTS
+            else -> return "不支持的按键：$name（只认 back / home / recents）"
+        }
+        if (!performGlobalAction(action)) return "执行失败：系统拒绝了 $key"
+        return when (key) {
+            "back" -> "已返回"
+            "home" -> "已回到桌面"
+            else -> "已打开多任务"
+        }
+    }
+
+    /**
+     * 遍历并挑出「能点的」节点，按遍历顺序从 1 开始编号，
+     * 编号规则和 [dumpClickableNodes] 完全一致，点/滚都靠它定位。
+     *
+     * [visitor] 返回 true 表示够了、停止遍历。
+     * 返回值为错误信息（正常跑完是 null）。
+     */
+    private fun forEachActionable(
+        visitor: (index: Int, node: AccessibilityNodeInfo, mainText: String, bounds: Rect) -> Boolean
+    ): String? {
+        val root = rootInActiveWindow
+            ?: return "rootInActiveWindow 为 null（辅助功能没连上，或当前没有可交互窗口）"
+        val rootBounds = Rect().also { root.getBoundsInScreen(it) }
+        var visited = 0
+        var index = 0
+        var stop = false
+
+        fun walk(node: AccessibilityNodeInfo, parentBounds: Rect?) {
+            if (stop || visited >= DUMP_MAX_VISITED) return
+            visited++
+
+            val bounds = Rect().also { node.getBoundsInScreen(it) }
+            val mainText = textOf(node)
+            if (isActionable(node) && bounds.width() > 0 && bounds.height() > 0 && isVisibleToUser(node)) {
+                val sameAsParent = parentBounds != null && bounds == parentBounds
+                val sameAsRoot = bounds == rootBounds
+                // 整屏/整行的容器：没文字就不算一条，它只是把子节点框起来
+                if (mainText.isNotEmpty() || (!sameAsParent && !sameAsRoot)) {
+                    index++
+                    if (visitor(index, node, mainText, bounds)) {
+                        stop = true
+                        return
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                if (stop) return
+                val child = node.getChild(i) ?: continue
+                walk(child, bounds)
+                child.recycle()
+            }
+        }
+
+        walk(root, null)
+        root.recycle()
+        return if (index == 0) "当前界面没有找到可点的节点" else null
+    }
+
+    private fun clickNode(node: AccessibilityNodeInfo, mainText: String): String {
+        val label = if (mainText.isEmpty()) "这个节点" else "「${clip(mainText, DUMP_TEXT_MAX)}」"
+        return if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            "已点击$label"
+        } else {
+            "点击失败：$label 不响应无障碍点击（多半是自绘控件）"
+        }
+    }
+
+    /** 从这条往上找最近的可滚区域再滚；自己不可滚就一路往父节点找 */
+    private fun scrollFrom(start: AccessibilityNodeInfo, forward: Boolean): String {
+        val action = if (forward) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        val owned = ArrayList<AccessibilityNodeInfo>()
+        try {
+            var node: AccessibilityNodeInfo? = start
+            var depth = 0
+            while (node != null && depth < SCROLL_MAX_PARENT_DEPTH) {
+                if (isScrollableNode(node) || hasAction(node, action)) {
+                    if (node.performAction(action)) {
+                        return if (forward) "已往后滚动" else "已往前滚动"
+                    }
+                }
+                val parent = node.parent
+                if (parent != null) owned.add(parent)
+                node = parent
+                depth++
+            }
+        } finally {
+            owned.forEach { it.recycle() }
+        }
+        return "这个位置附近没有能滚动的区域"
+    }
+
+    private fun notFound(index: Int): String =
+        "清单里没有第 $index 条，界面可能已经变了，重新 dump 一次"
+
+    private fun hasAction(node: AccessibilityNodeInfo, id: Int): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP &&
+            node.actionList.orEmpty().any { it.id == id }
+
+    /** 一条 `序号|主文本|类型|副文本|中心点|动作` */
+    private fun buildDumpLine(
+        index: Int,
+        node: AccessibilityNodeInfo,
+        mainText: String,
+        bounds: Rect
+    ): String {
+        // 可滚动容器不拼子树文本：那是整个列表的内容，几十个 token 全是噪音
+        val sub = ArrayList<String>()
+        if (!isScrollableNode(node)) collectSubText(node, sub, mainText, 0)
+        val subText = sub.joinToString(" · ")
+        val hasText = mainText.isNotEmpty() || subText.isNotEmpty()
+        val center = "${bounds.centerX()},${bounds.centerY()}"
+        return "$index|${clip(mainText, DUMP_TEXT_MAX)}|${roleOf(node, hasText)}|" +
+            "${clip(subText, DUMP_SUB_MAX)}|$center|${actionNames(node)}"
+    }
+
+    /** 主文本：text 优先，没有再退到 contentDescription（「返回」「更多选项」这类图标按钮只有后者） */
+    private fun textOf(node: AccessibilityNodeInfo): String =
+        clean(node.text?.toString().orEmpty()).ifEmpty { clean(node.contentDescription?.toString().orEmpty()) }
+
+    /**
+     * 子树里有用的那点文字，最多 [DUMP_SUB_SEGMENTS] 段，跳过和主文本重复的。
+     * 段之间用 ` · ` 分隔——歌名/歌手里本身带 `/`，用过 `/` 就分不清边界了。
+     */
+    private fun collectSubText(
+        node: AccessibilityNodeInfo,
+        out: MutableList<String>,
+        skip: String,
+        depth: Int
+    ) {
+        if (depth > DUMP_SUB_MAX_DEPTH || out.size >= DUMP_SUB_SEGMENTS) return
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val text = textOf(child)
+            if (text.isNotEmpty() && text != skip && !out.contains(text)) out.add(text)
+            if (out.size >= DUMP_SUB_SEGMENTS) {
+                child.recycle()
+                return
+            }
+            collectSubText(child, out, skip, depth + 1)
+            child.recycle()
+        }
+    }
+
+    /**
+     * 粗略的控件角色，各 ROM 类名不统一，只做提示用：
+     * `input` 输入框、`switch:on/off` 开关、`button`、`list` 可滚、`row` 整行、
+     * `icon` 没有任何文字的图形按钮、`view` 其它自绘控件。
+     */
+    private fun roleOf(node: AccessibilityNodeInfo, hasText: Boolean): String {
+        val className = node.className?.toString().orEmpty()
+        return when {
+            isEditableNode(node) || className.contains("EditText") -> "input"
+            isCheckableNode(node) || className.contains("Switch") ||
+                className.contains("CheckBox") || className.contains("ToggleButton") ->
+                if (isCheckedNode(node)) "switch:on" else "switch:off"
+            className.contains("Button") -> "button"
+            isScrollableNode(node) -> "list"
+            className.contains("Item") || className.contains("Layout") -> "row"
+            !hasText -> "icon"
+            else -> "view"
+        }
+    }
+
+    /** 可用动作，用短名；API 21 以下没有 actionList，退回用 clickable 猜一个 */
+    private fun actionNames(node: AccessibilityNodeInfo): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            return if (node.isClickable) "click" else "-"
+        }
+        val names = LinkedHashSet<String>()
+        for (action in node.actionList.orEmpty()) {
+            when (action.id) {
+                AccessibilityNodeInfo.ACTION_CLICK -> names.add("click")
+                AccessibilityNodeInfo.ACTION_LONG_CLICK -> names.add("long")
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> names.add("scroll+")
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> names.add("scroll-")
+                AccessibilityNodeInfo.ACTION_SET_TEXT -> names.add("text")
+                AccessibilityNodeInfo.ACTION_EXPAND -> names.add("expand")
+                AccessibilityNodeInfo.ACTION_COLLAPSE -> names.add("collapse")
+                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> names.add("afocus")
+            }
+        }
+        // 能点的节点必然带 afocus，那是实现细节不是用户动作，纯噪音；
+        // 只有点不了、只能靠焦点导航的（比如列表容器）才保留，那才是信息
+        if (names.contains("click")) names.remove("afocus")
+        return if (names.isEmpty()) "-" else names.joinToString(",")
+    }
+
+
+    /** 能点的判定：Clickable 一个字段不够，开关/输入框/列表都不带 CLICK */
+    private fun isActionable(node: AccessibilityNodeInfo): Boolean {
+        if (node.isClickable || node.isScrollable || isCheckableNode(node) || isEditableNode(node)) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+        return node.actionList.orEmpty().any {
+            it.id == AccessibilityNodeInfo.ACTION_CLICK || it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK
+        }
+    }
+
+    // 下面三个属性/方法都是 API 18+ 才有，老机器上不能直接碰
+    private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isEditable
+
+    private fun isCheckableNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isCheckable
+
+    private fun isScrollableNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && node.isScrollable
+
+    private fun isCheckedNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isChecked
+
+    private fun isVisibleToUser(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN || node.isVisibleToUser
+
+    /**
+     * 压成一行、去掉分隔符和不可见字符。
+     * `|` 是字段分隔符；U+200B~200F / 202A~202E / FEFF 这些零宽和方向控制符
+     * 在系统时钟、天气这类自绘界面上很常见（比如 `17‎℃‎`），进 prompt 只会干扰。
+     */
+    private fun clean(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (c in raw) {
+            val code = c.code
+            when {
+                c == '|' -> sb.append('/')
+                code < 0x20 -> sb.append(' ')
+                code in 0x200B..0x200F || code in 0x202A..0x202E || code == 0xFEFF -> Unit
+                else -> sb.append(c)
+            }
+        }
+        return WHITESPACE.replace(sb, " ").trim()
+    }
+
+    private fun clip(text: String, max: Int): String =
+        if (text.length <= max) text else text.substring(0, max) + "…"
 
     override fun onInterrupt() {
     }

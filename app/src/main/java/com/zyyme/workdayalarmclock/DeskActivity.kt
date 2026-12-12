@@ -563,7 +563,7 @@ class DeskActivity : AppCompatActivity() {
              * 代价是单击要等双击超时（约 300ms）才生效，正好和硬件键那套一致。
              */
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                val handled = XiaozhiAssistant.start()
+                val handled = XiaozhiAssistant.smartToggle()
                 if (handled) MeService.me?.print2LogView("单击触发区 唤醒小智")
                 return handled
             }

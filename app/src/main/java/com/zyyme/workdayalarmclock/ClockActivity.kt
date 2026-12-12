@@ -1242,7 +1242,7 @@ class ClockActivity : AppCompatActivity() {
 
             /** 双击：唤醒小智（会话中则打断重听） */
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                val handled = XiaozhiAssistant.start()
+                val handled = XiaozhiAssistant.smartToggle()
                 if (handled) MeService.me?.print2LogView("双击时间区 唤醒小智")
                 return handled
             }

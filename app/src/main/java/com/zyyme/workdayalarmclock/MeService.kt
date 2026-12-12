@@ -184,6 +184,10 @@ class MeService : Service() {
         private const val MEDIA_TRACK_SEEK_STEP_MS = 5000
         /** 命令写完等这么久，收 Go 的输出 */
         private const val COMMAND_OUTPUT_WAIT_MS = 500L
+        /** 小智查应用列表的缓存时长，扫包要一两百毫秒，别每次调工具都扫 */
+        private const val APP_LIST_CACHE_TTL_MS = 60_000L
+        /** 辅助功能没开时，屏幕类工具统一回这句 */
+        private const val ME_ACCESSIBILITY_OFF = "辅助功能未开启，读不到屏幕内容（要先在系统设置里打开）"
         /** 小智录音时的音乐音量，与 audiofocus ducking 保持一致 */
         private const val VOICE_DUCK_VOLUME = 0.3f
         /** 小智启用时，DPAD Center 单击延后这么久执行，用来等第二击 */
@@ -233,6 +237,10 @@ class MeService : Service() {
     // 小智执行命令时开一个窗口，把这期间 Go 打回来的行收下来当命令结果
     @Volatile private var commandOutput: StringBuilder? = null
     private val commandOutputLock = Any()
+    // 小智查应用列表的结果缓存，见 listApps()
+    @Volatile private var appListCache = ""
+    @Volatile private var appListCacheTime = 0L
+    private val appListLock = Any()
     @Volatile var weatherText = ""
     // 天气预警信息，显示在歌词条的位置
     @Volatile var weatherAlText = ""
@@ -930,6 +938,24 @@ class MeService : Service() {
         override fun isMediaPlaying(): Boolean = this@MeService.isMediaPlaying()
 
         override fun deviceStatusJson(): String = this@MeService.deviceStatusJson()
+
+        override fun listApps(): String = this@MeService.listApps()
+
+        override fun openApp(packageName: String): String = this@MeService.openApp(packageName)
+
+        override fun openClock(): String = this@MeService.openClock()
+
+        override fun screenDump(): String = accessibleUi()?.dumpClickableNodes()?.joinToString("\n")
+            ?: ME_ACCESSIBILITY_OFF
+
+        override fun screenTap(index: Int): String =
+            accessibleUi()?.tapNode(index) ?: ME_ACCESSIBILITY_OFF
+
+        override fun screenScroll(index: Int, forward: Boolean): String =
+            accessibleUi()?.scrollNode(index, forward) ?: ME_ACCESSIBILITY_OFF
+
+        override fun screenKey(name: String): String =
+            accessibleUi()?.performGlobalKey(name) ?: ME_ACCESSIBILITY_OFF
 
         override fun capturePhoto(
             question: String,
@@ -1920,6 +1946,9 @@ class MeService : Service() {
             } else if (s == "AISTOP") {
                 // Go 侧 /aistop 的停止入口
                 XiaozhiAssistant.stop("收到AISTOP")
+            } else if (s == "DUMPUI") {
+                // Go 侧导出当前界面的可点节点清单，打日志页（调试用，不做任何动作）
+                dumpAccessibleUi()
             } else if (s == "Segmentation fault") {
                 print2LogView("出现系统错误，进行重启")
                 Thread {
@@ -2401,6 +2430,111 @@ class MeService : Service() {
         if (isStop) return
         print2LogView("小智对话结束，恢复播放")
         requestResumePlayback()
+    }
+
+    /**
+     * 本机可启动的应用，一行一个「应用名|包名」，给小智的 self.app.list 用。
+     * 扫包要一两百毫秒，模型一句话里可能连问几次，所以缓存 [APP_LIST_CACHE_TTL_MS]；
+     * 装了/卸了应用最多等一分钟才刷新，够用。
+     */
+    fun listApps(): String {
+        synchronized(appListLock) {
+            if (appListCache.isNotEmpty() &&
+                System.currentTimeMillis() - appListCacheTime < APP_LIST_CACHE_TTL_MS
+            ) {
+                return appListCache
+            }
+        }
+        val text = try {
+            val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+            packageManager.queryIntentActivities(intent, 0)
+                .asSequence()
+                .map { "${it.loadLabel(packageManager)}|${it.activityInfo.packageName}" }
+                .distinctBy { it.substringAfterLast('|') }
+                .sortedBy { it.substringBefore('|') }
+                .joinToString("\n")
+                .ifEmpty { "本机没有可启动的应用" }
+        } catch (e: Exception) {
+            Log.w("MeService", "list apps failed", e)
+            print2LogView("读取应用列表失败 $e")
+            return "读取应用列表失败：${e.message}"
+        }
+        synchronized(appListLock) {
+            appListCache = text
+            appListCacheTime = System.currentTimeMillis()
+        }
+        return text
+    }
+
+    /** 辅助功能服务实例，没开时为 null */
+    private fun accessibleUi(): MeAccessibilityService? = MeAccessibilityService.instance
+
+    /**
+     * DUMPUI 的落地：把辅助功能看到的当前界面剪枝成清单，一行一条打进日志页。
+     * 纯读，不点任何东西；辅助功能没开时如实打出来。
+     */
+    private fun dumpAccessibleUi() {
+        val service = MeAccessibilityService.instance
+        if (service == null) {
+            print2LogView("DUMPUI：辅助功能未开启，读不到界面")
+            return
+        }
+        val lines = try {
+            service.dumpClickableNodes()
+        } catch (e: Exception) {
+            Log.w("MeService", "dump ui failed", e)
+            listOf("DUMPUI 出错 $e")
+        }
+        print2LogView("DUMPUI：当前界面 ${lines.size} 条，格式 序号|主文本|类型|副文本|中心点|动作")
+        lines.forEach { print2LogView(it) }
+    }
+
+    /** 按包名打开应用，给小智的 self.app.launch 用 */
+    fun openApp(packageName: String): String {
+        val launchIntent = try {
+            packageManager.getLaunchIntentForPackage(packageName)
+        } catch (e: Exception) {
+            Log.w("MeService", "get launch intent failed", e)
+            null
+        } ?: return "打不开：$packageName（没有可启动的界面，可能已停用、未安装或没有桌面图标）"
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+        } catch (e: Exception) {
+            packageName
+        }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        mainHandler.post {
+            try {
+                startActivity(launchIntent)
+                print2LogView("打开应用 $label")
+            } catch (e: Exception) {
+                Log.w("MeService", "open app failed", e)
+                print2LogView("打开应用失败 $label $e")
+            }
+        }
+        return "正在打开 $label"
+    }
+
+    /**
+     * 回到时钟，给小智的 self.app.clock 用。
+     * 走和「自动回到时钟」同一套：按「使用大屏时钟」开关在 DeskActivity / ClockActivity 之间选。
+     */
+    fun openClock(): String {
+        val deskClock = MeSettings.isEnabled(this, MeSettings.KEY_DESK_CLOCK)
+        mainHandler.post {
+            try {
+                MeSettings.applyClockTheme(this)
+                startActivity(MeSettings.createClockIntent(this).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    putExtra("clockMode", true)
+                })
+                print2LogView("回到时钟")
+            } catch (e: Exception) {
+                Log.w("MeService", "open clock failed", e)
+                print2LogView("回到时钟失败 $e")
+            }
+        }
+        return if (deskClock) "已回到大屏时钟" else "已回到时钟"
     }
 
     /**

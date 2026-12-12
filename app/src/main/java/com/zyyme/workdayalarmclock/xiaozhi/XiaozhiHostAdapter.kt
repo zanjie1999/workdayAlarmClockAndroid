@@ -35,6 +35,39 @@ interface XiaozhiHost {
     fun deviceStatusJson(): String
 
     /**
+     * 本机可启动的应用，一行一个 `应用名|包名`，直接当 MCP 工具结果返回。
+     * 宿主内部缓存，不要每次都扫包。
+     */
+    fun listApps(): String
+
+    /**
+     * 按包名打开应用（上游已校验过包名字符集），返回一句给模型看的结果。
+     * 找不到可启动的界面要返回原因，不要静默失败。
+     */
+    fun openApp(packageName: String): String
+
+    /**
+     * 回到时钟界面（按「使用大屏时钟」开关选 ClockActivity / DeskActivity），
+     * 返回一句给模型看的结果。
+     */
+    fun openClock(): String
+
+    /**
+     * 当前屏幕上能点的东西，一行一条 `序号|主文本|类型|副文本|中心点|动作`。
+     * 辅助功能没开时返回一句原因。
+     */
+    fun screenDump(): String
+
+    /** 点屏幕上第 [index] 条（序号来自最近一次 [screenDump]） */
+    fun screenTap(index: Int): String
+
+    /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 看下面的内容 */
+    fun screenScroll(index: Int, forward: Boolean): String
+
+    /** 全局按键：back / home / recents */
+    fun screenKey(name: String): String
+
+    /**
      * 拍一张照片，按网关下发的视觉地址上传，返回画面描述。
      * 没权限、相机不可用、上传失败都返回 null。
      *

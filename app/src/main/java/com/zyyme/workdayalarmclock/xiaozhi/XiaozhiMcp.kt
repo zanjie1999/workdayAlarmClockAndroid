@@ -4,10 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 设备侧 MCP 服务端：给 AI 暴露三个工具
+ * 设备侧 MCP 服务端：给 AI 暴露六个工具
  * - `self.player.command` 播放器/闹钟命令（白名单校验后写 Go 命令管道）
  * - `self.get_device_status` 设备状态，只读
  * - `self.camera.take_photo` 拍照，只在「允许拍照」开关打开时才出现在 tools/list 里
+ * - `self.app.list` / `self.app.launch` 列应用、按包名打开应用
+ * - `self.app.clock` 回到时钟（用户说「回到桌面」时也用它）
  *
  * 交互全部跑在小智的 WebSocket 上，报文是 `{"type":"mcp","payload":{jsonrpc,id,method|result}}`。
  * 这里只做 JSON 拼装和命令校验，不碰网络与线程（便于 JVM 单测）。
@@ -26,8 +28,18 @@ object XiaozhiMcp {
     const val TOOL_NAME = "self.player.command"
     const val TOOL_STATUS = "self.get_device_status"
     const val TOOL_PHOTO = "self.camera.take_photo"
+    const val TOOL_APP_LIST = "self.app.list"
+    const val TOOL_APP_LAUNCH = "self.app.launch"
+    const val TOOL_CLOCK = "self.app.clock"
+    const val TOOL_SCREEN_DUMP = "self.screen.dump"
+    const val TOOL_SCREEN_TAP = "self.screen.tap"
+    const val TOOL_SCREEN_SCROLL = "self.screen.scroll"
+    const val TOOL_SCREEN_KEY = "self.screen.key"
 
     private const val SERVER_NAME = "workday-alarm-clock"
+
+    /** 包名长度上限，字符集校验在 [isPackageName] 里 */
+    private const val MAX_PACKAGE_LENGTH = 128
 
     /** 工具目录缓存时长，网关按这个 TTL 失效重取 */
     private const val CACHE_TTL_MS = 60000
@@ -79,6 +91,45 @@ cpuLoadPercent 是最近一秒的CPU占用百分比（0~100），cpuCores 是核
 把想问的问题放在 question 里，拍完会返回对画面的文字描述。
 camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，用户说「看看我」「看你自己」时用 1"""
 
+    /** 应用列表工具说明 */
+    private const val APP_LIST_DESCRIPTION = """列出本机所有有图标、能从桌面打开的应用。不需要参数，返回一行一个，格式 应用名|包名，例如：
+微信|com.tencent.mm
+用户说的应用名不完整（「抖音」「那个听歌的软件」）或者你不确定包名时，先用它查，再从结果里挑最像的那一个传给 self.app.launch，不要凭印象猜包名。"""
+
+    /** 打开应用工具说明 */
+    private const val APP_LAUNCH_DESCRIPTION = """按包名打开一个应用。package 必须是真实包名，一般先从 self.app.list 查出来再传。
+例：package=com.tencent.mm
+打不开会返回原因，不要反复重试同一个包名。"""
+
+    /** 回到时钟工具说明 */
+    private const val CLOCK_DESCRIPTION = """回到时钟界面。用户说「回到时钟」「回到桌面」「回主界面」「退出这个应用」时用它。
+按设置里的「使用大屏时钟」开关打开对应的时钟界面，不需要参数。"""
+
+    /** 读屏幕工具说明 */
+    private const val SCREEN_DUMP_DESCRIPTION = """读出当前屏幕上能操作的东西，一行一条，格式 序号|主文本|类型|副文本|中心点|动作，例如：
+12|播放暂停|button||861,2122|click
+5||switch:off|蓝牙|1240,610|click
+1||list||540,1094|scroll+
+类型：input 输入框、switch:on/off 开关、button 按钮、list 能滚动的区域、row 整行、icon 没有文字的图形按钮
+动作：click 能点、long 能长按、scroll+ 往后翻、scroll- 往前翻、text 能填字
+序号只对这一次结果有效，界面一变就要重新读。用户问「屏幕上有什么能点的」「帮我点那个」时先用它。
+返回和主页这类系统动作不用找按钮，直接用 self.screen.key。"""
+
+    /** 点击工具说明 */
+    private const val SCREEN_TAP_DESCRIPTION = """点屏幕上清单里的第几条。id 必须是最近一次 self.screen.dump 返回的序号，界面变了序号就全变了。
+拿不准序号时先 dump 一次再点，不要凭上一轮的序号硬点。
+例：id=12"""
+
+    /** 滚动工具说明 */
+    private const val SCREEN_SCROLL_DESCRIPTION = """把清单里某一条所在的可滚区域翻一页。id 一般填类型是 list 的那一条的序号。
+direction 只填 up 或 down（down 是往后翻，看下面的内容）。
+翻完界面会变，序号要重新 dump。"""
+
+    /** 全局按键工具说明 */
+    private const val SCREEN_KEY_DESCRIPTION = """按系统按键，不需要序号：
+back 返回、home 回桌面、recents 打开多任务
+用户说「返回」「退出去」「回到桌面」「看后台」时用它，不要去屏幕上找返回按钮。"""
+
     /**
      * 处理一条 MCP 请求，返回要发回去的 JSON；返回 null 表示不用回（通知类消息）。
      *
@@ -86,6 +137,14 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
      * @param runCommand 执行一条已通过白名单校验的播放器命令，返回一句给模型看的结果
      * @param deviceStatus 读设备状态，返回一行 json
      * @param capturePhoto (问题, 摄像头编号, 视觉地址, token) → 画面描述；失败返回 null
+     * @param listApps 列出可启动的应用，返回 `应用名|包名` 一行一个
+     * @param openApp 按包名打开应用，返回一句给模型看的结果
+     * @param openClock 回到时钟界面，返回一句给模型看的结果
+     * @param allowScreen 辅助功能是否在跑；没跑时屏幕类工具不出现，也不该被调用
+     * @param screenDump 当前屏幕清单，一行一条
+     * @param screenTap 点清单里的第几条
+     * @param screenScroll 滚第几条所在的可滚区域
+     * @param screenKey back / home / recents
      */
     fun handle(
         request: XiaozhiProtocol.ServerEvent.Mcp,
@@ -93,7 +152,15 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
         allowPhoto: Boolean,
         runCommand: (String) -> String,
         deviceStatus: () -> String,
-        capturePhoto: (String, Int, String, String) -> String?
+        capturePhoto: (String, Int, String, String) -> String?,
+        listApps: () -> String,
+        openApp: (String) -> String,
+        openClock: () -> String,
+        allowScreen: Boolean,
+        screenDump: () -> String,
+        screenTap: (Int) -> String,
+        screenScroll: (Int, Boolean) -> String,
+        screenKey: (String) -> String
     ): String? {
         val id = request.id
         val sessionId = request.sessionId
@@ -113,7 +180,7 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
             }
 
             "tools/list" -> reply(
-                id, sessionId, toolsResult(params, allowPhoto, modern), modern, serverVersion
+                id, sessionId, toolsResult(params, allowPhoto, allowScreen, modern), modern, serverVersion
             )
 
             "tools/call" -> {
@@ -121,7 +188,11 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
                 applyVisionConfig(visionFromMeta(params))
                 reply(
                     id, sessionId,
-                    callResult(params, modern, runCommand, deviceStatus, capturePhoto),
+                    callResult(
+                        params, modern, runCommand, deviceStatus, capturePhoto,
+                        listApps, openApp, openClock,
+                        screenDump, screenTap, screenScroll, screenKey
+                    ),
                     modern, serverVersion
                 )
             }
@@ -216,6 +287,7 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
     private fun toolsResult(
         params: JSONObject?,
         allowPhoto: Boolean,
+        allowScreen: Boolean,
         modern: Boolean
     ): JSONObject {
         // 带 cursor 说明网关在翻页；我们不分页，第二页直接给空表
@@ -224,6 +296,11 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
         }
         val tools = JSONArray().put(playerTool()).put(statusTool())
         if (allowPhoto) tools.put(photoTool())
+        tools.put(appListTool()).put(appLaunchTool()).put(clockTool())
+        if (allowScreen) {
+            tools.put(screenDumpTool()).put(screenTapTool())
+                .put(screenScrollTool()).put(screenKeyTool())
+        }
         val result = JSONObject().put("tools", tools)
         if (modern) {
             result.put("ttlMs", CACHE_TTL_MS).put("cacheScope", "private")
@@ -270,12 +347,97 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
                 .put("required", JSONArray().put("question")))
     }
 
+    private fun appListTool(): JSONObject = JSONObject()
+        .put("name", TOOL_APP_LIST)
+        .put("description", APP_LIST_DESCRIPTION)
+        .put("inputSchema", JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()))
+
+    private fun appLaunchTool(): JSONObject {
+        val packageProperty = JSONObject()
+            .put("type", "string")
+            .put("description", "要打开的应用包名，例如 com.tencent.mm")
+        return JSONObject()
+            .put("name", TOOL_APP_LAUNCH)
+            .put("description", APP_LAUNCH_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject().put("package", packageProperty))
+                .put("required", JSONArray().put("package")))
+    }
+
+    private fun clockTool(): JSONObject = JSONObject()
+        .put("name", TOOL_CLOCK)
+        .put("description", CLOCK_DESCRIPTION)
+        .put("inputSchema", JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()))
+
+    private fun screenDumpTool(): JSONObject = JSONObject()
+        .put("name", TOOL_SCREEN_DUMP)
+        .put("description", SCREEN_DUMP_DESCRIPTION)
+        .put("inputSchema", JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()))
+
+    private fun screenTapTool(): JSONObject {
+        val idProperty = JSONObject()
+            .put("type", "integer")
+            .put("description", "最近一次 self.screen.dump 结果里的序号")
+        return JSONObject()
+            .put("name", TOOL_SCREEN_TAP)
+            .put("description", SCREEN_TAP_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject().put("id", idProperty))
+                .put("required", JSONArray().put("id")))
+    }
+
+    private fun screenScrollTool(): JSONObject {
+        val idProperty = JSONObject()
+            .put("type", "integer")
+            .put("description", "清单里的序号，一般填类型是 list 的那一条")
+        val directionProperty = JSONObject()
+            .put("type", "string")
+            .put("description", "down 往后翻看下面的内容，up 往前翻")
+        return JSONObject()
+            .put("name", TOOL_SCREEN_SCROLL)
+            .put("description", SCREEN_SCROLL_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("id", idProperty)
+                    .put("direction", directionProperty))
+                .put("required", JSONArray().put("id")))
+    }
+
+    private fun screenKeyTool(): JSONObject {
+        val keyProperty = JSONObject()
+            .put("type", "string")
+            .put("description", "back 返回、home 回桌面、recents 多任务")
+        return JSONObject()
+            .put("name", TOOL_SCREEN_KEY)
+            .put("description", SCREEN_KEY_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject().put("key", keyProperty))
+                .put("required", JSONArray().put("key")))
+    }
+
     private fun callResult(
         params: JSONObject?,
         modern: Boolean,
         runCommand: (String) -> String,
         deviceStatus: () -> String,
-        capturePhoto: (String, Int, String, String) -> String?
+        capturePhoto: (String, Int, String, String) -> String?,
+        listApps: () -> String,
+        openApp: (String) -> String,
+        openClock: () -> String,
+        screenDump: () -> String,
+        screenTap: (Int) -> String,
+        screenScroll: (Int, Boolean) -> String,
+        screenKey: (String) -> String
     ): JSONObject {
         val name = params?.optString("name").orEmpty()
         return when (name) {
@@ -298,8 +460,54 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
                 textResult(description, isError = false)
             }
 
+            TOOL_APP_LIST -> textResult(listApps(), isError = false)
+
+            TOOL_APP_LAUNCH -> {
+                val packageName = params?.optJSONObject("arguments")
+                    ?.optString("package").orEmpty().trim()
+                if (!isPackageName(packageName)) {
+                    return errorResult("包名不合法：$packageName（先用 self.app.list 查真实包名）")
+                }
+                textResult(openApp(packageName), isError = false)
+            }
+
+            TOOL_CLOCK -> textResult(openClock(), isError = false)
+
+            TOOL_SCREEN_DUMP -> textResult(screenDump(), isError = false)
+
+            TOOL_SCREEN_TAP -> {
+                val id = params?.optJSONObject("arguments")?.optInt("id", -1) ?: -1
+                if (id <= 0) return errorResult("id 必须是 self.screen.dump 结果里的序号")
+                textResult(screenTap(id), isError = false)
+            }
+
+            TOOL_SCREEN_SCROLL -> {
+                val arguments = params?.optJSONObject("arguments")
+                val id = arguments?.optInt("id", -1) ?: -1
+                if (id <= 0) return errorResult("id 必须是 self.screen.dump 结果里的序号")
+                // 没填方向按「往下翻」算，读不到内容时模型多半是想继续往下看
+                val forward = arguments?.optString("direction").orEmpty().trim().lowercase() != "up"
+                textResult(screenScroll(id, forward), isError = false)
+            }
+
+            TOOL_SCREEN_KEY -> {
+                val key = params?.optJSONObject("arguments")?.optString("key").orEmpty().trim()
+                textResult(screenKey(key), isError = false)
+            }
+
             else -> errorResult("未知工具：$name")
         }
+    }
+
+    /** 包名：字母数字和 `.` `_` `-`，长度有限，挡住换行、空格这类能拼出别的东西的字符 */
+    private fun isPackageName(packageName: String): Boolean {
+        if (packageName.length !in 3..MAX_PACKAGE_LENGTH) return false
+        for (c in packageName) {
+            val ok = (c in '0'..'9') || (c in 'a'..'z') || (c in 'A'..'Z') ||
+                c == '.' || c == '_' || c == '-'
+            if (!ok) return false
+        }
+        return true
     }
 
     private fun textResult(text: String, isError: Boolean): JSONObject = JSONObject()
