@@ -1141,6 +1141,9 @@ class ClockActivity : AppCompatActivity() {
         val portraitFormat = isVerticalLayout && !isRoundScreen && shrinkClock == 0
         sdfHmsmde = if (portraitFormat && showSeconds) {
             SimpleDateFormat("$hour\nss.M月d日 E")
+        } else if (portraitFormat) {
+            // 不显示秒时用MD3锁屏时钟风格
+            SimpleDateFormat((if (flag24) "HH" else "hh") + "\nmm.M月d日 E")
         } else {
             SimpleDateFormat(if (showSeconds) "$hour:ss.M月d日 E" else "$hour.M月d日 E")
         }
