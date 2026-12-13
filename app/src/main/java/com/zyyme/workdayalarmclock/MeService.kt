@@ -3422,8 +3422,16 @@ class MeService : Service() {
                 val powerKeyName = if (keyCode == KeyEvent.KEYCODE_HOME) "Home键" else "电源键"
                 when {
                     noScreenPower && MeSettings.xiaozhiEnabled -> {
-                        print2LogView("$powerKeyName 唤醒小智")
-                        XiaozhiAssistant.start(chime = true)
+                        // 和停止键/双击一样走智能启停：唤醒 / 结束 / 打断按会话状态决定
+                        print2LogView(
+                            if (MeSettings.isXiaozhiSmartToggle(this)) "$powerKeyName 触发智能启停"
+                            else "$powerKeyName 唤醒小智"
+                        )
+                        if (!XiaozhiAssistant.smartToggle(chime = true)) {
+                            print2LogView("$powerKeyName 小智不可用 一键")
+                            ClockActivity.me?.showMsg("一键")
+                            toGo("1key")
+                        }
                     }
                     noScreenPower -> {
                         print2LogView("$powerKeyName 一键")

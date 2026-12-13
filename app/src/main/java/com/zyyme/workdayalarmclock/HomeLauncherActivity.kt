@@ -73,11 +73,18 @@ class HomeLauncherActivity : Activity() {
         }
 
         if (MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)) {
-            // 无屏设备模式，home键触发：开了小智就唤醒小智，没开就1key
+            // 无屏设备模式，home键触发：开了小智就走智能启停，没开就1key
             if (MainActivity.me?.isActivityStarted == true) {
                 if (MeSettings.xiaozhiEnabled) {
-                    MeService.me?.print2LogView("Home键 唤醒小智")
-                    XiaozhiAssistant.start(chime = true)
+                    // 和停止键/双击一样走智能启停：唤醒 / 结束 / 打断按会话状态决定
+                    MeService.me?.print2LogView(
+                        if (MeSettings.isXiaozhiSmartToggle(this)) "Home键 触发智能启停"
+                        else "Home键 唤醒小智"
+                    )
+                    if (!XiaozhiAssistant.smartToggle(chime = true)) {
+                        MeService.me?.print2LogView("Home键 小智不可用 1key")
+                        MeService.me?.toGo("1key")
+                    }
                 } else {
                     MeService.me?.print2LogView("Home键 1key")
                     MeService.me?.toGo("1key")
