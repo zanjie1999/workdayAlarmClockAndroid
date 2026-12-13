@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import com.zyyme.workdayalarmclock.applist.AppListActivity
+import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 
 class HomeLauncherActivity : Activity() {
     companion object {
@@ -72,9 +73,15 @@ class HomeLauncherActivity : Activity() {
         }
 
         if (MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)) {
-            // 无屏设备模式，home键触发1key
+            // 无屏设备模式，home键触发：开了小智就唤醒小智，没开就1key
             if (MainActivity.me?.isActivityStarted == true) {
-                MeService.me?.toGo("1key")
+                if (MeSettings.xiaozhiEnabled) {
+                    MeService.me?.print2LogView("Home键 唤醒小智")
+                    XiaozhiAssistant.start(chime = true)
+                } else {
+                    MeService.me?.print2LogView("Home键 1key")
+                    MeService.me?.toGo("1key")
+                }
             }
             val mainIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

@@ -2974,8 +2974,8 @@ class MeService : Service() {
             if (Build.MODEL == "S14G") 0 else KeyEvent.KEYCODE_FOCUS,
             // 国美云
             KeyEvent.KEYCODE_F11
-        ) || KeyBindings.isMultiClickKey(keyCode) || (keyCode == KeyEvent.KEYCODE_POWER &&
-                MeSettings.noScreenEnabled)
+        ) || KeyBindings.isMultiClickKey(keyCode) || ((keyCode == KeyEvent.KEYCODE_POWER ||
+                keyCode == KeyEvent.KEYCODE_HOME) && MeSettings.noScreenEnabled)
         val isVolKey = keyCode in setOf(
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN
         )
@@ -3416,14 +3416,17 @@ class MeService : Service() {
         when (count) {
             1 -> {
                 // 无屏设备的电源键基本只能按一下：开小智就是唤醒，没开就一键
-                val noScreenPower = keyCode == KeyEvent.KEYCODE_POWER && MeSettings.noScreenEnabled
+                // 有的板子这个键上报的是 Home，无屏模式下一起处理
+                val noScreenPower = MeSettings.noScreenEnabled &&
+                        (keyCode == KeyEvent.KEYCODE_POWER || keyCode == KeyEvent.KEYCODE_HOME)
+                val powerKeyName = if (keyCode == KeyEvent.KEYCODE_HOME) "Home键" else "电源键"
                 when {
                     noScreenPower && MeSettings.xiaozhiEnabled -> {
-                        print2LogView("电源键 唤醒小智")
+                        print2LogView("$powerKeyName 唤醒小智")
                         XiaozhiAssistant.start(chime = true)
                     }
                     noScreenPower -> {
-                        print2LogView("电源键 一键")
+                        print2LogView("$powerKeyName 一键")
                         ClockActivity.me?.showMsg("一键")
                         toGo("1key")
                     }
