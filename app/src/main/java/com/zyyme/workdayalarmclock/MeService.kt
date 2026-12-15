@@ -25,6 +25,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.DisplayMetrics
+import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -58,6 +59,7 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -215,6 +217,8 @@ class MeService : Service() {
 
     var meMediaPlaybackManager: MeMediaPlaybackManager? = null
     private var player : MediaPlayer? = null
+    private var eqPlayer : MePlayer? = null
+    @Volatile private var eqSettings: PlayerEq.Settings? = null
     var writer : PrintWriter? = null
     var lastUrl : String? = null
     var shellThread : Thread? = null
@@ -297,6 +301,7 @@ class MeService : Service() {
     private var playbackDurationMs = 0
     private var pendingSeekPositionMs: Int? = null
     @Volatile private var currentSongId: String? = null
+    @Volatile private var currentMusicApi: String = "netease"
     @Volatile private var lyricSongId: String? = null
     @Volatile private var lyricLines = emptyList<LyricLine>()
     @Volatile private var lyricVersion = 0
@@ -572,7 +577,7 @@ class MeService : Service() {
                     cancelAutoBackToClock()
                     runOnPlaybackThread {
                         if (isPlayerControllable()) {
-                            player?.setVolume(0.3f, 0.3f)
+                            setActivePlayerVolume(0.3f)
                         }
                     }
                 }
@@ -1739,11 +1744,15 @@ class MeService : Service() {
                 cmdLastMsg = s
             }
             if (s.startsWith("SONGID ")) {
-                val songId = s.substring(7).trim().toLongOrNull()
-                if (songId != null && songId > 0) {
+                // Go 格式：SONGID <歌曲id> <musicApi>，兼容旧的只有 id 的行
+                val parts = s.substring(7).trim().split(Regex("\\s+"))
+                val songId = parts.getOrNull(0).orEmpty()
+                val musicApi = parts.getOrNull(1)?.lowercase(Locale.ROOT) ?: "netease"
+                if (songId.isNotEmpty()) {
                     hasPendingSongId = true
                     synchronized(this) {
-                        currentSongId = songId.toString()
+                        currentSongId = songId
+                        currentMusicApi = musicApi
                         lyricSongId = null
                         lyricLines = emptyList()
                         lyricVersion++
@@ -1752,6 +1761,15 @@ class MeService : Service() {
                 } else {
                     hasPendingSongId = false
                     print2LogView("歌曲ID无效: $s")
+                }
+            } else if (s.startsWith("EQ ")) {
+                val settings = PlayerEq.Settings.parse(s.substring(3))
+                eqSettings = settings
+                if (settings == null) {
+                    print2LogView("均衡器配置解析失败")
+                } else {
+                    print2LogView(if (settings.enabled) "均衡器已启用" else "均衡器已关闭")
+                    runOnPlaybackThread { applyEqSettings(settings) }
                 }
             } else if (s.startsWith("PLAY ")) {
                 playUrl(s.substring(5), true, hasPendingSongId)
@@ -2077,6 +2095,12 @@ class MeService : Service() {
         playerState = PlayerState.PREPARING
         meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 0)
 
+        val eq = eqSettings
+        if (Build.VERSION.SDK_INT >= 16) {
+            startMePlaybackAttempt(generation, url, resumePositionMs, eq ?: PlayerEq.Settings.OFF)
+            return
+        }
+
         val mediaPlayer = MediaPlayer()
         player = mediaPlayer
 
@@ -2110,38 +2134,13 @@ class MeService : Service() {
                 if (!isCurrentPlayer(generation, preparedPlayer)) {
                     return@setOnPreparedListener
                 }
-
-                playerState = PlayerState.PREPARED
-                playbackDurationMs = preparedPlayer.duration.coerceAtLeast(0)
-                print2LogView("play音频时长 ${playbackDurationMs / 1000}")
-                meMediaPlaybackManager?.updateMediaMetadata(
-                    playbackDurationMs.toLong(),
-                    meMediaPlaybackManager!!.lastTitle,
-                    null,
-                    null
+                handlePlayerPrepared(
+                    generation,
+                    preparedPlayer.duration,
+                    resumePositionMs,
+                    { pos -> preparedPlayer.seekTo(pos) },
+                    { startPreparedPlayer(preparedPlayer) }
                 )
-
-                val requestedPosition = pendingSeekPositionMs ?: resumePositionMs
-                pendingSeekPositionMs = null
-                if (requestedPosition > 0) {
-                    val seekPosition = if (playbackDurationMs > 0) {
-                        requestedPosition.coerceAtMost(playbackDurationMs - 1)
-                    } else {
-                        requestedPosition
-                    }
-                    try {
-                        preparedPlayer.seekTo(seekPosition)
-                        lastKnownPositionMs = seekPosition
-                        print2LogView("play重试续播 ${seekPosition / 1000}秒")
-                    } catch (e: RuntimeException) {
-                        lastKnownPositionMs = 0
-                        print2LogView("play续播失败，从头播放: $e")
-                    }
-                }
-
-                if (playWhenReady) {
-                    startPreparedPlayer(preparedPlayer)
-                }
             }
 
             mediaPlayer.setOnBufferingUpdateListener { bufferingPlayer, percent ->
@@ -2220,6 +2219,105 @@ class MeService : Service() {
         }
     }
 
+    /** Go 推来新的均衡器配置：当前播放器在跑就直接热更新，停止状态则等下次起播读取 */
+    private fun applyEqSettings(settings: PlayerEq.Settings) {
+        eqPlayer?.updateSettings(settings)
+    }
+
+    private fun startMePlaybackAttempt(
+        generation: Int,
+        url: String,
+        resumePositionMs: Int,
+        settings: PlayerEq.Settings
+    ) {
+        loadProgress = -1
+        isStop = false
+        playerState = PlayerState.PREPARING
+        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 0)
+        ysSetLedsValue(MeYsLed.VIOLENCE_1, MeYsLed.VIOLENCE_4, 500)
+        print2LogView("play播放 $url")
+        val pcmPlayer = MePlayer(
+            applicationContext,
+            url,
+            settings,
+            HTTP_USER_AGENT,
+            object : MePlayer.Listener {
+                override fun onPrepared(player: MePlayer, durationMs: Int) {
+                    runOnPlaybackThread {
+                        if (player !== eqPlayer || generation != playbackGeneration) {
+                            return@runOnPlaybackThread
+                        }
+                        handlePlayerPrepared(
+                            generation,
+                            durationMs,
+                            resumePositionMs,
+                            { pos -> player.seekTo(pos) },
+                            { startEqPlayer(player) }
+                        )
+                    }
+                }
+
+                override fun onCompletion(player: MePlayer) {
+                    runOnPlaybackThread {
+                        if (player !== eqPlayer) return@runOnPlaybackThread
+                        finishPlaybackAndGoNext(false)
+                    }
+                }
+
+                override fun onError(player: MePlayer, message: String) {
+                    runOnPlaybackThread {
+                        if (player !== eqPlayer || generation != playbackGeneration) {
+                            return@runOnPlaybackThread
+                        }
+                        handlePlaybackFailure(generation, message)
+                    }
+                }
+            }
+        )
+        eqPlayer = pcmPlayer
+    }
+
+    private fun handlePlayerPrepared(
+        generation: Int,
+        durationMs: Int,
+        resumePositionMs: Int,
+        seekAction: (Int) -> Unit,
+        startAction: () -> Unit
+    ) {
+        if (generation != playbackGeneration) return
+        playerState = PlayerState.PREPARED
+        playbackDurationMs = durationMs.coerceAtLeast(0)
+        print2LogView("play音频时长 ${playbackDurationMs / 1000}")
+        meMediaPlaybackManager?.updateMediaMetadata(
+            playbackDurationMs.toLong(),
+            meMediaPlaybackManager!!.lastTitle,
+            null,
+            null
+        )
+
+        val requestedPosition = pendingSeekPositionMs ?: resumePositionMs
+        pendingSeekPositionMs = null
+        if (requestedPosition > 0) {
+            val seekPosition = if (playbackDurationMs > 0) {
+                requestedPosition.coerceAtMost(playbackDurationMs - 1)
+            } else {
+                requestedPosition
+            }
+            try {
+                seekAction(seekPosition)
+                lastKnownPositionMs = seekPosition
+                print2LogView("play重试续播 ${seekPosition / 1000}秒")
+            } catch (e: RuntimeException) {
+                lastKnownPositionMs = 0
+                print2LogView("play续播失败，从头播放: $e")
+            }
+        }
+
+        if (playWhenReady) {
+            startAction()
+        }
+    }
+
     private fun handlePlaybackError(
         generation: Int,
         errorPlayer: MediaPlayer,
@@ -2229,9 +2327,6 @@ class MeService : Service() {
         if (!isCurrentPlayer(generation, errorPlayer)) {
             return
         }
-
-        playerState = PlayerState.ERROR
-        stopPlaybackCheckpoint()
         val errorMessage = when {
             what == MediaPlayer.MEDIA_ERROR_SERVER_DIED -> "服务器连接断开"
             extra == MediaPlayer.MEDIA_ERROR_IO -> "文件或网络读取失败"
@@ -2241,6 +2336,12 @@ class MeService : Service() {
             extra == -38 -> "播放器状态异常"
             else -> "未知错误 ($what, $extra)"
         }
+        handlePlaybackFailure(generation, errorMessage)
+    }
+
+    private fun handlePlaybackFailure(generation: Int, errorMessage: String) {
+        playerState = PlayerState.ERROR
+        stopPlaybackCheckpoint()
         print2LogView("play错误: $errorMessage")
         meMediaPlaybackManager?.updatePlaybackState(
             PlaybackStateCompat.STATE_ERROR,
@@ -2261,7 +2362,7 @@ class MeService : Service() {
                 }
             }, PLAYBACK_RETRY_DELAY_MS)
         } else {
-            finishPlaybackAndGoNext(errorPlayer, true)
+            finishPlaybackAndGoNext(true)
         }
     }
 
@@ -2269,7 +2370,10 @@ class MeService : Service() {
         if (!fromError && mediaPlayer !== player) {
             return
         }
+        finishPlaybackAndGoNext(fromError)
+    }
 
+    private fun finishPlaybackAndGoNext(fromError: Boolean) {
         stopPlaybackCheckpoint()
         releasePlayer()
         playerState = PlayerState.IDLE
@@ -2301,23 +2405,37 @@ class MeService : Service() {
 
         try {
             mediaPlayer.start()
-            playerState = PlayerState.PLAYING
-            playWhenReady = true
-            // 小智会话中，中途起播的新歌也要立刻压到 duck 音量
-            if (voiceDuckActive) {
-                try {
-                    mediaPlayer.setVolume(VOICE_DUCK_VOLUME, VOICE_DUCK_VOLUME)
-                } catch (ignored: RuntimeException) {
-                }
-            }
-            onPlay()
-            startPlaybackCheckpoint()
-            ysSetLedsValue(MeYsLed.EMPTY)
-            // 播放器一出声，小智这轮就收场：聆听中直接关，正在播报的说完再关
-            XiaozhiAssistant.onMediaPlaybackStarted()
+            onPlayerStarted()
         } catch (e: IllegalStateException) {
             print2LogView("play启动失败: $e")
         }
+    }
+
+    private fun startEqPlayer(pcmPlayer: MePlayer) {
+        if (pcmPlayer !== eqPlayer ||
+            (playerState != PlayerState.PREPARED && playerState != PlayerState.PAUSED)
+        ) {
+            return
+        }
+        pcmPlayer.start()
+        onPlayerStarted()
+    }
+
+    private fun onPlayerStarted() {
+        playerState = PlayerState.PLAYING
+        playWhenReady = true
+        // 小智会话中，中途起播的新歌也要立刻压到 duck 音量
+        if (voiceDuckActive) {
+            try {
+                setActivePlayerVolume(VOICE_DUCK_VOLUME)
+            } catch (ignored: RuntimeException) {
+            }
+        }
+        onPlay()
+        startPlaybackCheckpoint()
+        ysSetLedsValue(MeYsLed.EMPTY)
+        // 播放器一出声，小智这轮就收场：聆听中直接关，正在播报的说完再关
+        XiaozhiAssistant.onMediaPlaybackStarted()
     }
 
     private fun isCurrentPlayer(generation: Int, mediaPlayer: MediaPlayer): Boolean {
@@ -2327,12 +2445,33 @@ class MeService : Service() {
     private fun releasePlayer() {
         stopPlaybackCheckpoint()
         val oldPlayer = player
+        val oldEqPlayer = eqPlayer
         player = null
+        eqPlayer = null
         try {
             oldPlayer?.release()
         } catch (e: RuntimeException) {
             Log.w("MeService", "release player failed", e)
         }
+        try {
+            oldEqPlayer?.release()
+        } catch (e: RuntimeException) {
+            Log.w("MeService", "release eq player failed", e)
+        }
+    }
+
+    private fun pauseActivePlayer() {
+        player?.pause()
+        eqPlayer?.pause()
+    }
+
+    private fun setActivePlayerVolume(volume: Float) {
+        player?.setVolume(volume, volume)
+        eqPlayer?.setVolume(volume)
+    }
+
+    private fun activePlayerPosition(): Int? {
+        return eqPlayer?.currentPosition() ?: player?.currentPosition
     }
 
     private fun runOnPlaybackThread(action: () -> Unit) {
@@ -2360,7 +2499,7 @@ class MeService : Service() {
             return
         }
         try {
-            lastKnownPositionMs = player?.currentPosition?.coerceAtLeast(0)
+            lastKnownPositionMs = activePlayerPosition()?.coerceAtLeast(0)
                 ?: lastKnownPositionMs
         } catch (e: RuntimeException) {
             Log.w("MeService", "read playback position failed", e)
@@ -2406,7 +2545,7 @@ class MeService : Service() {
             if (isPlayerControllable()) {
                 val volume = if (on) VOICE_DUCK_VOLUME else 1.0f
                 try {
-                    player?.setVolume(volume, volume)
+                    setActivePlayerVolume(volume)
                 } catch (e: RuntimeException) {
                     Log.w("MeService", "set duck volume failed", e)
                 }
@@ -2592,7 +2731,7 @@ class MeService : Service() {
             if (isPlaybackPlaying()) {
                 snapshotPlaybackPosition()
                 try {
-                    player?.pause()
+                    pauseActivePlayer()
                     playerState = PlayerState.PAUSED
                     stopPlaybackCheckpoint()
                     onPause()
@@ -2609,10 +2748,15 @@ class MeService : Service() {
             playWhenReady = true
             resumeAfterAudioFocusGain = false
             val currentPlayer = player
+            val currentEqPlayer = eqPlayer
             if (currentPlayer != null &&
                 (playerState == PlayerState.PREPARED || playerState == PlayerState.PAUSED)
             ) {
                 startPreparedPlayer(currentPlayer)
+            } else if (currentEqPlayer != null &&
+                (playerState == PlayerState.PREPARED || playerState == PlayerState.PAUSED)
+            ) {
+                startEqPlayer(currentEqPlayer)
             }
         }
     }
@@ -2624,7 +2768,7 @@ class MeService : Service() {
     private fun resumePlaybackAfterAudioFocus() {
         runOnPlaybackThread {
             if (isPlayerControllable()) {
-                player?.setVolume(1.0f, 1.0f)
+                setActivePlayerVolume(1.0f)
             }
             if (resumeAfterAudioFocusGain) {
                 requestResumePlayback()
@@ -2651,6 +2795,7 @@ class MeService : Service() {
                     target
                 }
                 player?.seekTo(clampedTarget)
+                eqPlayer?.seekTo(clampedTarget)
                 lastKnownPositionMs = clampedTarget
             } catch (e: IllegalStateException) {
                 print2LogView("play跳转失败: $e")
@@ -2663,7 +2808,7 @@ class MeService : Service() {
             return null
         }
         return try {
-            player?.currentPosition
+            activePlayerPosition()
         } catch (e: IllegalStateException) {
             null
         }
@@ -2698,8 +2843,9 @@ class MeService : Service() {
             return
         }
         val songId = currentSongId
-        if (songId != null && lyricSongId != songId) {
-            loadLyrics(songId)
+        val musicApi = currentMusicApi
+        if (songId != null && lyricSongId != "$musicApi:$songId") {
+            loadLyrics(songId, musicApi)
         }
     }
 
@@ -2714,63 +2860,113 @@ class MeService : Service() {
         }
     }
 
-    private fun loadLyrics(songId: String) {
+    private fun loadLyrics(songId: String, musicApi: String) {
+        val key = "$musicApi:$songId"
         val version = synchronized(this) {
             lyricVersion++
-            lyricSongId = songId
+            lyricSongId = key
             lyricLines = emptyList()
             lyricVersion
         }
         Thread {
-            var connection: HttpURLConnection? = null
             try {
-                connection = URL("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId")
-                    .openConnection() as HttpURLConnection
-                UnsafeHttps.configure(connection)
-                connection.connectTimeout = 8000
-                connection.readTimeout = 8000
-                connection.setRequestProperty("User-Agent", HTTP_USER_AGENT)
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                    throw IOException("HTTP ${connection.responseCode}")
-                }
-                val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val result = if (json.optBoolean("pureMusic")) {
-                    emptyList()
-                } else {
-                    val original = parseLyric(json.optJSONObject("lrc")?.optString("lyric").orEmpty())
-                    val translated = parseLyric(json.optJSONObject("tlyric")?.optString("lyric").orEmpty())
-                        .associateBy { it.timeMs }
-                    val hasTranslation = translated.values.any { it.text.isNotBlank() }
-                    original.map { line ->
-                        val translatedLine = translated[line.timeMs]
-                        val translation = translatedLine?.text
-                        when {
-                            line.text.isBlank() -> line
-                            !translation.isNullOrBlank() && translation != line.text -> {
-                                line.copy(text = line.text + "\n" + translation)
-                            }
-                            translatedLine != null -> line
-                            // 双语歌词可能只有部分原文行能在 tlyric 中找到对应翻译，
-                            // 这些行也保留双语布局所需的末尾换行；单语歌词不补换行。
-                            hasTranslation -> line.copy(text = line.text + "\n")
-                            else -> line
-                        }
-                    }
+                val result = when (musicApi) {
+                    "qq" -> parseLyric(fetchQqLyric(songId))
+                    "kugou" -> parseLyric(fetchKugouLyric(songId))
+                    else -> fetchNeteaseLyric(songId)
                 }
 
                 // 切歌后丢弃旧请求返回的歌词
                 synchronized(this) {
-                    if (version == lyricVersion && currentSongId == songId &&
+                    if (version == lyricVersion && lyricSongId == key &&
                         MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
                         lyricLines = result
                     }
                 }
             } catch (e: Exception) {
                 print2LogView("获取歌词失败: ${e.message}")
-            } finally {
-                connection?.disconnect()
             }
         }.start()
+    }
+
+    private fun httpGetText(url: String, referer: String? = null): String {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            UnsafeHttps.configure(connection)
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            connection.setRequestProperty("User-Agent", HTTP_USER_AGENT)
+            if (referer != null) connection.setRequestProperty("Referer", referer)
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun decodeBase64Text(text: String): String {
+        if (text.isEmpty()) return ""
+        return try {
+            String(Base64.decode(text, Base64.DEFAULT), Charsets.UTF_8)
+        } catch (e: Exception) {
+            text
+        }
+    }
+
+    private fun fetchNeteaseLyric(songId: String): List<LyricLine> {
+        val json = JSONObject(httpGetText("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId"))
+        if (json.optBoolean("pureMusic")) return emptyList()
+        val original = parseLyric(json.optJSONObject("lrc")?.optString("lyric").orEmpty())
+        val translated = parseLyric(json.optJSONObject("tlyric")?.optString("lyric").orEmpty())
+            .associateBy { it.timeMs }
+        val hasTranslation = translated.values.any { it.text.isNotBlank() }
+        return original.map { line ->
+            val translatedLine = translated[line.timeMs]
+            val translation = translatedLine?.text
+            when {
+                line.text.isBlank() -> line
+                !translation.isNullOrBlank() && translation != line.text -> {
+                    line.copy(text = line.text + "\n" + translation)
+                }
+                translatedLine != null -> line
+                // 双语歌词可能只有部分原文行能在 tlyric 中找到对应翻译，
+                // 这些行也保留双语布局所需的末尾换行；单语歌词不补换行。
+                hasTranslation -> line.copy(text = line.text + "\n")
+                else -> line
+            }
+        }
+    }
+
+    private fun fetchQqLyric(songId: String): String {
+        val mid = URLEncoder.encode(songId, "UTF-8")
+        val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$mid" +
+            "&format=json&nobase64=1&g_tk=5381&loginUin=0&hostUin=0" +
+            "&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        val json = JSONObject(httpGetText(url, "https://y.qq.com/portal/player.html"))
+        val retcode = json.optInt("retcode", 0)
+        if (retcode != 0) throw IOException("QQ歌词接口 retcode=$retcode")
+        val lyric = json.optString("lyric")
+        // nobase64=1 时直接是 LRC；若接口仍返回 Base64 则兜底解码
+        return if (lyric.contains("[")) lyric else decodeBase64Text(lyric)
+    }
+
+    private fun fetchKugouLyric(songId: String): String {
+        val hash = songId.substringBefore('_')
+        val searchUrl = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=" +
+            URLEncoder.encode(hash, "UTF-8") + "&album_audio_id="
+        val searchJson = JSONObject(httpGetText(searchUrl))
+        val candidates = searchJson.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) return ""
+        val candidate = candidates.optJSONObject(0) ?: return ""
+        val id = candidate.optString("id")
+        val accesskey = candidate.optString("accesskey")
+        if (id.isEmpty() || accesskey.isEmpty()) return ""
+        val downloadUrl = "https://lyrics.kugou.com/download?ver=1&client=pc&id=" +
+            URLEncoder.encode(id, "UTF-8") + "&accesskey=" + URLEncoder.encode(accesskey, "UTF-8") +
+            "&fmt=lrc&charset=utf8"
+        val downloadJson = JSONObject(httpGetText(downloadUrl))
+        return decodeBase64Text(downloadJson.optString("content"))
     }
 
     private fun parseLyric(text: String): List<LyricLine> {
