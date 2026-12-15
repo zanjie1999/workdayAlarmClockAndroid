@@ -30,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.zyyme.workdayalarmclock.ClockActivity
 import com.zyyme.workdayalarmclock.DeskActivity
 import com.zyyme.workdayalarmclock.MeService
+import com.zyyme.workdayalarmclock.PlayerEq
 import com.zyyme.workdayalarmclock.camera.MeAmpeWheelCtrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,7 +63,9 @@ internal class CameraHttpServer(
      */
     private val onAudioMicNeeded: () -> Unit = {},
     /** `/aac` 的麦克风放掉了（推流结束 / 被会话踢掉 / 开麦失败），该还给待机监听 */
-    private val onAudioMicReleased: () -> Unit = {}
+    private val onAudioMicReleased: () -> Unit = {},
+    /** 当前均衡器配置，null 视为关闭；电脑音箱每个数据块前轮询热更新 */
+    private val eqSettings: () -> PlayerEq.Settings? = { null }
 ) {
     companion object {
         const val PORT = 8880
@@ -815,6 +818,27 @@ internal class CameraHttpServer(
         }
     }
 
+    /** little-endian 16bit PCM 字节转 short，count 为字节数（偶数） */
+    private fun pcmBytesToShorts(src: ByteArray, count: Int, dst: ShortArray) {
+        var i = 0
+        var j = 0
+        while (i < count) {
+            dst[j++] = ((src[i].toInt() and 0xFF) or (src[i + 1].toInt() shl 8)).toShort()
+            i += 2
+        }
+    }
+
+    private fun pcmShortsToBytes(src: ShortArray, count: Int, dst: ByteArray) {
+        var i = 0
+        var j = 0
+        while (i < count) {
+            val v = src[j++].toInt()
+            dst[i] = v.toByte()
+            dst[i + 1] = (v shr 8).toByte()
+            i += 2
+        }
+    }
+
     private fun streamPcm(socket: Socket, request: HttpRequest) {
         var track: AudioTrack? = null
         acquireHighPerfWifiLock()
@@ -826,6 +850,10 @@ internal class CameraHttpServer(
                 writeEmptyResponse(socket, 400, "Unsupported")
                 return
             }
+            var appliedEq = eqSettings() ?: PlayerEq.Settings.OFF
+            val eq = PlayerEq(appliedEq)
+            eq.setSampleRate(rate.toDouble())
+            var eqActive = appliedEq.active
 
             val channelMask = if (channels == 1) {
                 AudioFormat.CHANNEL_OUT_MONO
@@ -909,6 +937,7 @@ internal class CameraHttpServer(
             val buffer = ByteArray(
                 (rate.toLong() * frameBytes * 15 / 1000).toInt().coerceAtLeast(1024) + frameBytes
             )
+            val eqSamples = ShortArray(buffer.size / 2)
             // 目标是 AudioTrack 自己的缓冲 + 25ms 余量。下位机 CPU 一忙，旧音频
             // 会攒在 socket 和 AudioTrack 缓冲里(上位机估算不了)，一旦攒下就会
             // 一直背着；超过目标就从流里直接跳读丢掉，延迟立刻回落。
@@ -931,6 +960,14 @@ internal class CameraHttpServer(
             var lastHead = 0
             var lastLog = 0L
             while (true) {
+                // 均衡器配置热更新，处理只在本线程做
+                val latestEq = eqSettings() ?: PlayerEq.Settings.OFF
+                if (latestEq != appliedEq) {
+                    appliedEq = latestEq
+                    eq.applySettings(latestEq)
+                    eqActive = latestEq.active
+                    print2LogView(if (eqActive) "电脑音箱均衡器已启用" else "电脑音箱均衡器已关闭")
+                }
                 // 先量后排、再读：只有还没进 AudioTrack 的旧音频才丢得掉
                 val head = track.playbackHeadPosition
                 val delta = (head - lastHead).toLong() and 0xFFFFFFFFL
@@ -1008,6 +1045,11 @@ internal class CameraHttpServer(
                     }
                 }
                 val writable = total - (total % frameBytes)
+                if (eqActive) {
+                    pcmBytesToShorts(buffer, writable, eqSamples)
+                    eq.process(eqSamples, writable / frameBytes, channels)
+                    pcmShortsToBytes(eqSamples, writable, buffer)
+                }
                 var offset = 0
                 while (offset < writable) {
                     val length = writable - offset
