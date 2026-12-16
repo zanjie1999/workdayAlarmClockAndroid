@@ -5,4 +5,6 @@
     <color name="clockProgressFill">#FF9E9E9E</color>
     <color name="clockProgressThumb">#FFECEFF1</color>
     <color name="clockProgressThumbStroke">#FF9E9E9E</color>
+    <color name="playlist_row_text_normal">#FFFFFFFF</color>
+    <color name="playlist_row_text_current">#FF4FC3F7</color>
 </resources>

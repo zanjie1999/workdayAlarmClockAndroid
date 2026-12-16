@@ -14,13 +14,21 @@ class PlayQueueAdapter(
     private var items: List<PlayQueueItem> = emptyList()
     private var firstIndex = 0
 
+    init {
+        // 稳定 ID 让 RecyclerView 默认的 item 动画在列表刷新/高亮切换时生效
+        setHasStableIds(true)
+    }
+
     fun submit(list: List<PlayQueueItem>, first: Int) {
+        if (list == items && first == firstIndex) return
         items = list
         firstIndex = first
         notifyDataSetChanged()
     }
 
     override fun getItemCount(): Int = items.size
+
+    override fun getItemId(position: Int): Long = items[position].index.toLong()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context)

@@ -13,4 +13,8 @@
     <color name="clockProgressFill">#FF808080</color>
     <color name="clockProgressThumb">#FFFFFFFF</color>
     <color name="clockProgressThumbStroke">#FF808080</color>
+    <color name="playlist_row_text_normal">#FF000000</color>
+    <color name="playlist_row_text_current">#FF039BDF</color>
+    <color name="playlist_row_bg_current">#263498DB</color>
+    <color name="playlist_row_focus_stroke">#FF42A5F5</color>
 </resources>
