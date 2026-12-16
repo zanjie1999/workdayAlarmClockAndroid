@@ -29,7 +29,7 @@ adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.w
 ## 功能介绍
 #### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D)  
 
-部分设备，比如Android5.1的MTK设备，可能因为系统播放器UA `stagefright` 在黑名单内无法播放，这时候请在设置中设置缓存目录    
+v59重构了音乐播放器的部分，增加了均衡器，仅在app内生效，且支持Android4.1及以上系统  
 
 #### 按键说明
 你可以在“按键绑定”功能中自由的绑定按键
