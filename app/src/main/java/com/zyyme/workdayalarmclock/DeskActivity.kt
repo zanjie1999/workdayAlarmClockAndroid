@@ -54,6 +54,8 @@ import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
 import com.zyyme.workdayalarmclock.camera.FramebufferBitmapReaper
@@ -150,6 +152,17 @@ class DeskActivity : AppCompatActivity() {
     private lateinit var nextButton: ImageButton
     private lateinit var stopButton: ImageButton
     private lateinit var alarmStopButton: Button
+    // 待播放列表（点 desk_echo_row 打开）
+    private lateinit var queueOverlay: FrameLayout
+    private lateinit var queueScrim: View
+    private lateinit var queueCard: FrameLayout
+    private lateinit var queueList: RecyclerView
+    private lateinit var queueFooter: TextView
+    private lateinit var queueAdapter: PlayQueueAdapter
+    private var queueOpen = false
+    private val queueListener = object : PlayQueueStore.Listener {
+        override fun onQueueChanged() = refreshQueueUi()
+    }
 
     private var wallpaperBitmap: Bitmap? = null
     /** GIF 动图壁纸，交给系统的 AnimatedImageDrawable 自己逐帧播 */
@@ -359,9 +372,54 @@ class DeskActivity : AppCompatActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        closePlayQueue()
         stopWallpaperAnimation()
         releaseWallpaperPlayer()
         super.onStop()
+    }
+
+    // ---------------- 待播放列表 ----------------
+
+    private fun openPlayQueue() {
+        if (!::queueOverlay.isInitialized || queueOpen) return
+        queueOpen = true
+        // 靠右下浮出，按屏幕收一下尺寸，小屏不至于占满
+        val root = findViewById<View>(R.id.desk_root)
+        val w = root.width
+        val h = root.height
+        if (w > 0 && h > 0) {
+            val density = resources.displayMetrics.density
+            val lp = queueCard.layoutParams
+            lp.width = minOf((360 * density).toInt(), (w * 0.45f).toInt())
+            lp.height = minOf((320 * density).toInt(), (h * 0.7f).toInt())
+            queueCard.layoutParams = lp
+        }
+        queueOverlay.visibility = View.VISIBLE
+        PlayQueueStore.addListener(queueListener)
+        refreshQueueUi()
+        PlayQueueStore.setActive(true)
+    }
+
+    private fun closePlayQueue() {
+        if (!::queueOverlay.isInitialized || !queueOpen) return
+        queueOpen = false
+        queueOverlay.visibility = View.GONE
+        PlayQueueStore.removeListener(queueListener)
+        PlayQueueStore.setActive(false)
+    }
+
+    private fun refreshQueueUi() {
+        if (!::queueAdapter.isInitialized) return
+        val items = PlayQueueStore.items()
+        queueAdapter.submit(items, PlayQueueStore.first)
+        val text = when {
+            PlayQueueStore.loading -> "加载中…"
+            items.isEmpty() -> "没有待播放歌曲"
+            else -> ""
+        }
+        if (queueFooter.text.toString() != text) queueFooter.text = text
+        val visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        if (queueFooter.visibility != visibility) queueFooter.visibility = visibility
     }
 
     override fun onResume() {
@@ -478,6 +536,20 @@ class DeskActivity : AppCompatActivity() {
         nextButton = findViewById(R.id.desk_next)
         stopButton = findViewById(R.id.desk_stop)
         alarmStopButton = findViewById(R.id.desk_alarm_stop)
+        queueOverlay = findViewById(R.id.desk_queue_overlay)
+        queueScrim = findViewById(R.id.desk_queue_scrim)
+        queueCard = findViewById(R.id.desk_queue_card)
+        queueList = findViewById(R.id.desk_queue_list)
+        queueFooter = findViewById(R.id.desk_queue_footer)
+        queueList.layoutManager = LinearLayoutManager(this)
+        queueAdapter = PlayQueueAdapter { item -> PlayQueueStore.jump(item.index) }
+        queueList.adapter = queueAdapter
+        queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy != 0 && !recyclerView.canScrollVertically(1)) PlayQueueStore.loadMore()
+            }
+        })
+        queueScrim.setOnClickListener { closePlayQueue() }
     }
 
     private fun bindActions() {
@@ -500,6 +572,7 @@ class DeskActivity : AppCompatActivity() {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
             showAlarmControls(false)
         }
+        echoRowView.setOnClickListener { openPlayQueue() }
 
         progressView.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -1955,6 +2028,10 @@ class DeskActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (queueOpen) {
+            closePlayQueue()
+            return
+        }
         if (!returnPackage.isNullOrBlank()) {
             if (!HomeLauncherActivity.revealPreviousTask(this, returnPackage) &&
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)

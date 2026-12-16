@@ -141,14 +141,36 @@
             android:layout_height="match_parent"
             android:background="#59000000" />
 
-        <LinearLayout
-            android:id="@+id/player_panel"
+        <!-- 单张卡片：播放控件和待播放列表共用同一个圆角暗底，中间细分隔线 -->
+        <FrameLayout
+            android:id="@+id/player_card"
             android:layout_width="400dp"
             android:layout_height="400dp"
             android:layout_gravity="center"
             android:background="@drawable/bg_player_panel"
-            android:orientation="vertical"
-            android:weightSum="0.92">
+            android:clickable="true"
+            android:focusable="true">
+
+            <ScrollView
+                android:id="@+id/player_card_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/player_card_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/player_panel"
+                        android:layout_width="match_parent"
+                        android:layout_height="400dp"
+                        android:orientation="vertical"
+                        android:weightSum="0.92">
 
             <TextView
                 android:id="@+id/tv_song_name"
@@ -301,7 +323,47 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/icon_volume_up" />
             </LinearLayout>
-        </LinearLayout>
+                    </LinearLayout>
+
+                    <View
+                        android:id="@+id/player_card_divider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:background="#33FFFFFF" />
+
+                    <LinearLayout
+                        android:id="@+id/queue_panel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingLeft="8dp"
+                        android:paddingTop="6dp"
+                        android:paddingRight="8dp"
+                        android:paddingBottom="6dp">
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/queue_list"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clipToPadding="false"
+                            android:nestedScrollingEnabled="false"
+                            android:overScrollMode="never"
+                            android:scrollbars="none" />
+
+                        <TextView
+                            android:id="@+id/queue_footer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:paddingTop="8dp"
+                            android:paddingBottom="8dp"
+                            android:textColor="#99FFFFFF"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+        </FrameLayout>
     </FrameLayout>
 
     <View

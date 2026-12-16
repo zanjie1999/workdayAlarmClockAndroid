@@ -1733,6 +1733,13 @@ class MeService : Service() {
      */
     fun checkAction(s: String?, fromPipe: Boolean) {
         if (s != null) {
+            // 待播放列表的拉取回复：只给 PlayQueueStore，不走下面别的逻辑
+            if (s.startsWith("QLIST ") || s.startsWith("QITEM ") || s.startsWith("QEND") ||
+                s.startsWith("QJUMP ")
+            ) {
+                PlayQueueStore.onLine(s)
+                return
+            }
             if (fromPipe) {
                 // 小智正在等这条命令的输出，顺手收一份（不影响下面原有的处理）
                 // 前两个字符是大写的是 PLAY/VOL/SONGID/WEATHER/ECHO 这类协议行，别塞给模型
@@ -1775,9 +1782,11 @@ class MeService : Service() {
             } else if (s.startsWith("PLAY ")) {
                 playUrl(s.substring(5), true, hasPendingSongId)
                 hasPendingSongId = false
+                PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("LOAD ")) {
                 playUrl(s.substring(5), false, hasPendingSongId)
                 hasPendingSongId = false
+                PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("VOL ")) {
                 val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 val per = s.substring(4).toInt()
@@ -1810,6 +1819,7 @@ class MeService : Service() {
                     }
                 }
                 meMediaPlaybackManager?.updateMediaMetadata(65535, msg, null, null)
+                PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("SEEK ")) {
                 // 移动进度条 单位是ms
                 val seek = s.substring(5)
@@ -1824,6 +1834,7 @@ class MeService : Service() {
             } else if (s == "STOP") {
                 print2LogView("停止播放")
                 stopPlayback()
+                PlayQueueStore.onPlaybackChanged()
                 // 给超大的闹钟停止收起来
                 mainHandler.post {
                     if (DeskActivity.me?.alarmMode == true) {
@@ -2703,6 +2714,9 @@ class MeService : Service() {
             synchronized(commandOutputLock) { commandOutput = null }
         }
     }
+
+    /** 待播放列表的 qlist / qjump 走这里写进 Go 命令管道 */
+    fun sendQueueCommand(command: String): Boolean = writeGoCommand(command)
 
     /** 只负责把命令写进 Go 的命令管道，返回 false 表示没写成功 */
     @Synchronized

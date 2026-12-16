@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
@@ -40,6 +41,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -55,6 +58,8 @@ import androidx.core.widget.TextViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
 import com.zyyme.workdayalarmclock.camera.FramebufferBitmapReaper
@@ -163,6 +168,21 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var playerPanel: LinearLayout
     private lateinit var tvSongName: TextView
     private lateinit var playButton: ImageView
+    // 单张卡片：播放控件 + 待播放列表
+    private lateinit var playerCard: FrameLayout
+    private lateinit var playerCardScroll: ScrollView
+    private lateinit var playerCardContent: LinearLayout
+    private lateinit var playerCardDivider: View
+    private lateinit var queuePanel: LinearLayout
+    private lateinit var queueList: RecyclerView
+    private lateinit var queueFooter: TextView
+    private lateinit var queueAdapter: PlayQueueAdapter
+    private var queueSideBySide = false
+    /** 只有小屏/圆屏才让外层整张卡片上下滚（初始看播放控件，上滑露出列表）；普通竖屏播放控件固定，列表自己滚 */
+    private var queueScrollStacked = false
+    private val queueListener = object : PlayQueueStore.Listener {
+        override fun onQueueChanged() = refreshQueueUi()
+    }
     /** 圆屏用的圆形遮罩，颜色和 bg_player_panel 一致 */
     private val roundPanelMask by lazy { CircleMaskDrawable(0x99000000.toInt()) }
     private var roundPanelMaskApplied = false
@@ -606,6 +626,7 @@ class ClockActivity : AppCompatActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        PlayQueueStore.setActive(false)
         stopWallpaperAnimation()
         releaseWallpaperPlayer()
         super.onStop()
@@ -625,6 +646,10 @@ class ClockActivity : AppCompatActivity() {
         XiaozhiCaption.addListener(xiaozhiCaptionListener)
         // 歌词开关、这首歌有没有歌词都可能在这期间变过，重算一次顶部条
         applyClockTopBarLayout(true)
+        // 播放器遮罩还开着（比如切后台再回来）就把列表请求重新激活
+        if (::playerOverlay.isInitialized && playerOverlay.visibility == View.VISIBLE) {
+            PlayQueueStore.setActive(true)
+        }
         wallpaperView.post {
             loadClockWallpaper()
             scheduleHourlyWallpaperUpdates()
@@ -748,6 +773,8 @@ class ClockActivity : AppCompatActivity() {
      */
     private fun applyPlayerPanelLayout() {
         if (!::playerPanel.isInitialized || !::playerOverlay.isInitialized ||
+            !::playerCard.isInitialized || !::playerCardContent.isInitialized ||
+            !::queuePanel.isInitialized || !::queueList.isInitialized ||
             contentWidth <= 0 || contentHeight <= 0
         ) return
         val density = resources.displayMetrics.density
@@ -772,33 +799,136 @@ class ClockActivity : AppCompatActivity() {
             panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
             panelHeight = panelWidth
         }
-        val lp = playerPanel.layoutParams as FrameLayout.LayoutParams
-        // 圆屏：全部按当前 activity 坐标算——假设是个完整的圆（直径 = 当前宽度、顶对齐当前顶部），
-        // 内容跟着圆心走（圆心在 宽/2）；屏幕比圆矮时圆被切没关系，但内容不能被切，最多压到当前底边为止
-        val wantGravity = if (isRoundScreen) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
-        val wantTopMargin = if (isRoundScreen) {
-            (contentWidth / 2 - panelHeight / 2)
-                .coerceIn(0, (contentHeight - panelHeight).coerceAtLeast(0))
-        } else 0
-        var lpChanged = lp.gravity != wantGravity || lp.topMargin != wantTopMargin
-        if (lpChanged) {
-            lp.gravity = wantGravity
-            lp.topMargin = wantTopMargin
+        // 一整张卡片：播放控件和待播放列表共用背景
+        // 横屏且宽度够放两个现有方形控件 → 左右并排；其余（竖屏/小屏/圆屏/宽度不够）→ 上下
+        val dividerPx = maxOf(1, (1 * density).toInt())
+        val marginPx = (8 * density).toInt()
+        val sideBySide = contentWidth > contentHeight &&
+            contentWidth >= panelWidth * 2 + dividerPx + marginPx * 2
+        queueSideBySide = sideBySide
+        // 普通竖屏：卡片内上面播放控件固定，下面列表自己滚动；只有小屏/圆屏才整卡上下滚
+        val scrollStacked = !sideBySide && (isRoundScreen || tinyScreen)
+        queueScrollStacked = scrollStacked
+        val cardWidth: Int
+        val cardHeight: Int
+        val cardGravity: Int
+        val cardTopMargin: Int
+        if (sideBySide) {
+            cardWidth = panelWidth * 2 + dividerPx
+            cardHeight = panelHeight
+            cardGravity = Gravity.CENTER
+            cardTopMargin = 0
+        } else {
+            if (isRoundScreen) {
+                // 圆屏：卡片做成和圆遮罩一样大的正方形（直径 = 宽 * 0.88）居中并裁成圆形，
+                // 内容在圆里上下滚，也不会画出圆外；手表级小屏本来就铺满整屏，保持原尺寸
+                if (tinyScreen) {
+                    cardWidth = contentWidth
+                    cardHeight = contentHeight
+                } else {
+                    val diameter = (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt()
+                    cardWidth = diameter
+                    cardHeight = diameter
+                }
+                cardGravity = Gravity.CENTER
+                cardTopMargin = 0
+            } else {
+                cardWidth = panelWidth
+                // 竖屏不占满整屏：卡片高度最多两个方块（上面播放控件 + 下面列表各占一个方块高）
+                val availableHeight = (contentHeight - marginPx * 2).coerceAtLeast(panelHeight)
+                cardHeight = minOf(availableHeight, panelHeight * 2)
+                cardGravity = Gravity.CENTER
+                cardTopMargin = 0
+            }
         }
-        if (lp.width != panelWidth || lp.height != panelHeight) {
-            lp.width = panelWidth
-            lp.height = panelHeight
-            lpChanged = true
+        val cardLp = playerCard.layoutParams as? FrameLayout.LayoutParams
+        if (cardLp != null) {
+            if (cardLp.gravity != cardGravity || cardLp.topMargin != cardTopMargin ||
+                cardLp.width != cardWidth || cardLp.height != cardHeight
+            ) {
+                cardLp.gravity = cardGravity
+                cardLp.topMargin = cardTopMargin
+                cardLp.width = cardWidth
+                cardLp.height = cardHeight
+                playerCard.layoutParams = cardLp
+            }
         }
-        if (lpChanged) playerPanel.layoutParams = lp
-        // 圆屏把圆遮罩挂在整屏的遮罩层上（圆以屏幕为基准画，面板只是落在圆里），非圆屏还是 XML 的圆角矩形
+        // 卡片内部方向：左右或上下
+        playerCardContent.orientation =
+            if (sideBySide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        // 上下布局时播放控件比卡片窄（圆屏/非小屏圆屏）要水平居中
+        // 不能读 LinearLayout.getGravity()：API 24 才有，老设备会 NoSuchMethodError，直接设
+        playerCardContent.gravity = if (sideBySide) Gravity.NO_GRAVITY else Gravity.CENTER_HORIZONTAL
+        // 播放控件区维持原来的方形尺寸
+        val panelLp = playerPanel.layoutParams as? LinearLayout.LayoutParams
+        if (panelLp != null) {
+            if (panelLp.width != panelWidth || panelLp.height != panelHeight) {
+                panelLp.width = panelWidth
+                panelLp.height = panelHeight
+                playerPanel.layoutParams = panelLp
+            }
+        }
+        // 中间细分隔线
+        val divLp = playerCardDivider.layoutParams as? LinearLayout.LayoutParams
+        if (divLp != null) {
+            val wantW = if (sideBySide) dividerPx else LinearLayout.LayoutParams.MATCH_PARENT
+            val wantH = if (sideBySide) panelHeight else dividerPx
+            if (divLp.width != wantW || divLp.height != wantH) {
+                divLp.width = wantW
+                divLp.height = wantH
+                playerCardDivider.layoutParams = divLp
+            }
+        }
+        // 待播放列表区：
+        // 左右并排/普通竖屏固定卡片时高度撑满剩余空间，列表自己滚；
+        // 小屏/圆屏整卡滚动时列表按内容撑开，跟着外层一起滚
+        val qpLp = queuePanel.layoutParams as? LinearLayout.LayoutParams
+        if (qpLp != null) {
+            val wantW = if (sideBySide) panelWidth else LinearLayout.LayoutParams.MATCH_PARENT
+            val wantH = when {
+                sideBySide -> panelHeight
+                scrollStacked -> LinearLayout.LayoutParams.WRAP_CONTENT
+                else -> (cardHeight - panelHeight - dividerPx).coerceAtLeast(0)
+            }
+            if (qpLp.width != wantW || qpLp.height != wantH) {
+                qpLp.width = wantW
+                qpLp.height = wantH
+                queuePanel.layoutParams = qpLp
+            }
+        }
+        val listLp = queueList.layoutParams as? LinearLayout.LayoutParams
+        if (listLp != null) {
+            val innerScroll = !scrollStacked
+            val wantH = if (innerScroll) 0 else LinearLayout.LayoutParams.WRAP_CONTENT
+            val wantWeight = if (innerScroll) 1f else 0f
+            if (listLp.width != LinearLayout.LayoutParams.MATCH_PARENT ||
+                listLp.height != wantH || listLp.weight != wantWeight
+            ) {
+                listLp.width = LinearLayout.LayoutParams.MATCH_PARENT
+                listLp.height = wantH
+                listLp.weight = wantWeight
+                queueList.layoutParams = listLp
+            }
+        }
+        queueList.isNestedScrollingEnabled = !scrollStacked
+        // 圆屏把圆遮罩挂在整屏的遮罩层上，卡片本身透明；非圆屏用整张圆角矩形卡片背景
         if (isRoundScreen != roundPanelMaskApplied) {
             if (isRoundScreen) {
                 playerOverlay.background = roundPanelMask
-                playerPanel.background = null
+                playerCard.background = null
+                // 内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外（API 21+，本项目圆屏设备均满足）
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    playerCard.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setOval(0, 0, view.width, view.height)
+                        }
+                    }
+                    playerCard.clipToOutline = true
+                }
             } else {
                 playerOverlay.background = null
-                playerPanel.setBackgroundResource(R.drawable.bg_player_panel)
+                playerCard.setBackgroundResource(R.drawable.bg_player_panel)
+                playerCard.clipToOutline = false
             }
             roundPanelMaskApplied = isRoundScreen
         }
@@ -813,6 +943,15 @@ class ClockActivity : AppCompatActivity() {
         val namePadding = (edgeWidth - horizontalPadding).coerceAtLeast(0)
         if (tvSongName.paddingLeft != namePadding) {
             tvSongName.setPadding(namePadding, tvSongName.paddingTop, namePadding, tvSongName.paddingBottom)
+        }
+        // 列表区：圆屏左右收进圆弧、底部多留一点，免得行和页脚被圆边切掉
+        val queuePadH = if (isRoundScreen) edgeWidth else (10 * density).toInt()
+        val queuePadV = (6 * density).toInt()
+        val queuePadBottom = if (isRoundScreen) ((contentHeight / 8).coerceAtMost((56 * density).toInt())) else queuePadV
+        if (queuePanel.paddingLeft != queuePadH || queuePanel.paddingRight != queuePadH ||
+            queuePanel.paddingTop != queuePadV || queuePanel.paddingBottom != queuePadBottom
+        ) {
+            queuePanel.setPadding(queuePadH, queuePadV, queuePadH, queuePadBottom)
         }
     }
 
@@ -885,6 +1024,46 @@ class ClockActivity : AppCompatActivity() {
         playerPanel = findViewById(R.id.player_panel)
         // 面板本身吃掉点击，点面板外面才算"点空白"
         playerPanel.isClickable = true
+        playerCard = findViewById(R.id.player_card)
+        playerCardScroll = findViewById(R.id.player_card_scroll)
+        playerCardContent = findViewById(R.id.player_card_content)
+        playerCardDivider = findViewById(R.id.player_card_divider)
+        queuePanel = findViewById(R.id.queue_panel)
+        queueList = findViewById(R.id.queue_list)
+        queueFooter = findViewById(R.id.queue_footer)
+        playerCard.setOnClickListener { }
+        // 列表和它里面可点的行都不要抢焦点：否则数据一变 RecyclerView 拿到焦点，
+        // 外层 ScrollView 会自动滚到它那里，把上面的播放控件滚出屏幕
+        playerCardScroll.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        queueList.isFocusable = false
+        queueList.isFocusableInTouchMode = false
+        queueList.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        queueList.layoutManager = LinearLayoutManager(this)
+        queueAdapter = PlayQueueAdapter { item ->
+            PlayQueueStore.jump(item.index)
+            scheduleOverlayAutoHide()
+        }
+        queueList.adapter = queueAdapter
+        queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy == 0) return
+                scheduleOverlayAutoHide()
+                if (!queueScrollStacked && !recyclerView.canScrollVertically(1)) {
+                    PlayQueueStore.loadMore()
+                }
+            }
+        })
+        // 小屏/圆屏上下布局时整张卡片一起滚，滚到底再补一页
+        playerCardScroll.viewTreeObserver.addOnScrollChangedListener {
+            scheduleOverlayAutoHide()
+            if (!queueScrollStacked) return@addOnScrollChangedListener
+            val child = playerCardScroll.getChildAt(0) ?: return@addOnScrollChangedListener
+            val trigger = (24 * resources.displayMetrics.density).toInt()
+            if (playerCardScroll.scrollY + playerCardScroll.height >= child.height - trigger) {
+                PlayQueueStore.loadMore()
+            }
+        }
+        PlayQueueStore.addListener(queueListener)
         tvSongName = findViewById(R.id.tv_song_name)
         playButton = findViewById(R.id.btn_play)
         playerOverlay.setOnClickListener { hideTransientUi() }
@@ -910,6 +1089,8 @@ class ClockActivity : AppCompatActivity() {
         if (!::playerOverlay.isInitialized) return
         closeClockDrawer()
         updatePlayerOverlay()
+        // 每次打开都从播放控件开始显示（上次可能滑到了列表）
+        if (::playerCardScroll.isInitialized) playerCardScroll.scrollTo(0, 0)
         if (badgeMode) {
             badgeState = BADGE_STATE_PLAYER
             // 播放器底下留着时间，收起来时一起淡掉
@@ -921,7 +1102,24 @@ class ClockActivity : AppCompatActivity() {
             playerOverlay.alpha = 0f
         }
         playerOverlay.animate().alpha(1f).setDuration(160).start()
+        refreshQueueUi()
+        PlayQueueStore.setActive(true)
         scheduleOverlayAutoHide()
+    }
+
+    /** 待播放列表变了：刷新列表与页脚（主线程） */
+    private fun refreshQueueUi() {
+        if (!::queueAdapter.isInitialized) return
+        val items = PlayQueueStore.items()
+        queueAdapter.submit(items, PlayQueueStore.first)
+        val text = when {
+            PlayQueueStore.loading -> "加载中…"
+            items.isEmpty() -> "没有待播放歌曲"
+            else -> ""
+        }
+        if (queueFooter.text.toString() != text) queueFooter.text = text
+        val visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        if (queueFooter.visibility != visibility) queueFooter.visibility = visibility
     }
 
     /** 时间层/播放器一起收掉；吧唧模式下收完只剩壁纸 */
@@ -970,6 +1168,7 @@ class ClockActivity : AppCompatActivity() {
 
     private fun hidePlayerOverlay() {
         if (!::playerOverlay.isInitialized) return
+        PlayQueueStore.setActive(false)
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         if (playerOverlay.visibility != View.VISIBLE) return
         playerOverlay.animate().cancel()
@@ -1951,6 +2150,8 @@ class ClockActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        if (::queueAdapter.isInitialized) PlayQueueStore.removeListener(queueListener)
+        PlayQueueStore.setActive(false)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
 //        mediaButtonReceiverDestroy()
