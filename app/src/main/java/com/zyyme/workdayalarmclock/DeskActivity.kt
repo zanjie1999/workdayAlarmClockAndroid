@@ -612,8 +612,11 @@ class DeskActivity : AppCompatActivity() {
         val lyricsItemIndex = items.size
         items += "显示歌词：${if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"}"
         val hasNextWallpaper = listAutoWallpaperFiles().size > 1
-        if (hasNextWallpaper) {
+        val nextWallpaperItemIndex = if (hasNextWallpaper) {
             items += "下一张壁纸"
+            items.size - 1
+        } else {
+            -1
         }
         val playlistItemIndex = items.size
         items += "我的歌单"
@@ -640,7 +643,7 @@ class DeskActivity : AppCompatActivity() {
                     }
                     which == 5 -> showLyricsPositionDialog(lyricsPositionNames, lyricsPosition)
                     which in 6..9 -> showSlotContentDialog(which - 6, slotNames[which - 6], slotContentNames)
-                    hasNextWallpaper && which == 10 -> advanceAutoWallpaper()
+                    which == nextWallpaperItemIndex -> advanceAutoWallpaper()
                     which == noSecondsItemIndex -> {
                         MeSettings.setEnabled(
                             this,

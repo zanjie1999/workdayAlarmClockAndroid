@@ -3,10 +3,8 @@ package com.zyyme.workdayalarmclock
 import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -75,156 +73,22 @@ class PlayerEq(initialSettings: Settings) {
         }
     }
 
-    private val state = ArrayList<BiquadState>()
-    private var bassState = VirtualBassState()
-    private var params: Params? = null
-    private var rate = 48000.0
-
-    init {
-        rebuild()
-    }
-
-    /** 播放中热更新：只重算系数，延迟线状态按频段下标保留 */
-    fun applySettings(newSettings: Settings) {
-        settings = newSettings
-        rebuild()
-    }
-
-    fun setSampleRate(sampleRate: Double) {
-        if (sampleRate <= 0 || sampleRate == rate) return
-        rate = sampleRate
-        rebuild()
-    }
-
-    /** 切歌或 seek 时清空延迟线，避免拖尾 */
-    fun reset() {
-        for (s in state) s.clear()
-        bassState = VirtualBassState()
-    }
-
-    private fun rebuild() {
-        val s = settings
-        if (!s.enabled) {
-            params = null
-            return
-        }
-        val filters = ArrayList<Filter>()
-        for ((bi, band) in s.bands.withIndex()) {
-            if (!bandActive(band)) continue
-            val b = Biquad()
-            b.setCoeffs(band, rate)
-            filters.add(Filter(b, bi))
-        }
-        val preamp = 10.0.pow(s.preamp / 20.0)
-        var bass: VirtualBass? = null
-        var amount = s.virtualBass / 100.0
-        if (amount > 0) {
-            if (amount > 1.0) amount = 1.0
-            amount *= VB_MAX_SCALE
-            val freq = if (s.virtualBassFreq <= 0) VB_DEFAULT_FREQ else s.virtualBassFreq
-            bass = VirtualBass(amount * VB_OUT_GAIN, min(amount * VB_SUB_PER_AMOUNT, VB_MAX_SUB))
-            bass.setCoeffs(freq, rate)
-        }
-        ensureState(s.bands.size)
-        if (filters.isEmpty() && preamp == 1.0 && bass == null) {
-            params = null
-            return
-        }
-        params = Params(preamp, filters, bass)
-    }
-
-    private fun ensureState(n: Int) {
-        if (state.size == n) return
-        val old = ArrayList(state)
-        state.clear()
-        for (i in 0 until n) {
-            state.add(if (i < old.size) old[i] else BiquadState())
-        }
-    }
-
-    /**
-     * 原地处理交错 16bit PCM。channels 为 1 或 2。
-     * 逻辑与 Go Process 一致：preamp -> 虚拟低音 -> 各非 0dB 频段 -> softLimit。
-     */
-    fun process(samples: ShortArray, frames: Int, channels: Int) {
-        val p = params ?: return
-        if (channels != 1 && channels != 2) return
-        val preamp = p.preamp
-        val bass = p.bass
-        val filters = p.filters
-        val filterCount = filters.size
-        val channelCount = channels
-        for (f in 0 until frames) {
-            val i = f * channelCount
-            var l = samples[i].toDouble()
-            var r = if (channels == 2) samples[i + 1].toDouble() else l
-            if (preamp != 1.0) {
-                l *= preamp
-                r *= preamp
-            }
-            if (bass != null) {
-                bass.process(bassState, l, r)
-                l = bass.resL
-                r = bass.resR
-            }
-            var fi = 0
-            while (fi < filterCount) {
-                val filter = filters[fi]
-                val st = state[filter.band]
-                l = filter.coeffs.process(st, l, 0)
-                r = filter.coeffs.process(st, r, 1)
-                fi++
-            }
-            if (bass != null) {
-                l = softLimit(l)
-                r = softLimit(r)
-            }
-            samples[i] = clampS16(l)
-            if (channels == 2) samples[i + 1] = clampS16(r)
-        }
-    }
-
-    private class Filter(val coeffs: Biquad, val band: Int)
-
-    private class Params(val preamp: Double, val filters: List<Filter>, val bass: VirtualBass?)
-
-    private class BiquadState {
-        val x1 = DoubleArray(2)
-        val x2 = DoubleArray(2)
-        val y1 = DoubleArray(2)
-        val y2 = DoubleArray(2)
-
-        fun clear() {
-            java.util.Arrays.fill(x1, 0.0)
-            java.util.Arrays.fill(x2, 0.0)
-            java.util.Arrays.fill(y1, 0.0)
-            java.util.Arrays.fill(y2, 0.0)
-        }
-    }
-
+    /** 单个二阶滤波器系数（Double 计算后转 Float 存储） */
     private class Biquad {
-        var b0 = 1.0
-        var b1 = 0.0
-        var b2 = 0.0
-        var a1 = 0.0
-        var a2 = 0.0
-
-        fun setBypass() {
-            b0 = 1.0
-            b1 = 0.0
-            b2 = 0.0
-            a1 = 0.0
-            a2 = 0.0
-        }
+        var b0 = 1f
+        var b1 = 0f
+        var b2 = 0f
+        var a1 = 0f
+        var a2 = 0f
 
         fun setCoeffs(band: Band, sampleRate: Double) {
             if (sampleRate <= 0) {
-                setBypass()
+                b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
                 return
             }
             val freq = band.freq
             if (freq <= 0 || freq >= sampleRate / 2) {
-                setBypass()
+                b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
                 return
             }
             var q = band.q
@@ -289,52 +153,59 @@ class PlayerEq(initialSettings: Settings) {
                     na2 = 1 - alpha
                 }
                 else -> {
-                    setBypass()
+                    b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
                     return
                 }
             }
             if (a0 == 0.0 || a0.isNaN()) {
-                setBypass()
+                b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
                 return
             }
-            b0 = nb0 / a0
-            b1 = nb1 / a0
-            b2 = nb2 / a0
-            a1 = na1 / a0
-            a2 = na2 / a0
-        }
-
-        fun process(s: BiquadState, x: Double, ch: Int): Double {
-            val y = b0 * x + b1 * s.x1[ch] + b2 * s.x2[ch] - a1 * s.y1[ch] - a2 * s.y2[ch]
-            s.x2[ch] = s.x1[ch]
-            s.x1[ch] = x
-            s.y2[ch] = s.y1[ch]
-            s.y1[ch] = y
-            return y
+            b0 = (nb0 / a0).toFloat()
+            b1 = (nb1 / a0).toFloat()
+            b2 = (nb2 / a0).toFloat()
+            a1 = (na1 / a0).toFloat()
+            a2 = (na2 / a0).toFloat()
         }
     }
 
-    private class VirtualBassState {
-        val lp = BiquadState()
-        val lp2 = BiquadState()
-        val hp = BiquadState()
-        val hp2 = BiquadState()
-        val post = BiquadState()
-        var dcX = 0.0
-        var dcY = 0.0
-        var env = 0.0
+    private class Filter(val coeffs: Biquad, val band: Int)
+
+    private class FilterState {
+        var x1 = 0f
+        var x2 = 0f
+        var y1 = 0f
+        var y2 = 0f
+
+        fun clear() {
+            x1 = 0f; x2 = 0f; y1 = 0f; y2 = 0f
+        }
     }
 
-    private class VirtualBass(private val out: Double, private val sub: Double) {
-        private val lp = Biquad()
-        private val lp2 = Biquad()
-        private val hp = Biquad()
-        private val hp2 = Biquad()
-        private val post = Biquad()
-        private var dcR = 0.0
-        private var rel = 0.0
-        var resL = 0.0
-        var resR = 0.0
+    private class BassState {
+        val lp = FilterState()
+        val lp2 = FilterState()
+        val hp = FilterState()
+        val hp2 = FilterState()
+        val post = FilterState()
+        var dcX = 0f
+        var dcY = 0f
+        var env = 0f
+
+        fun clear() {
+            lp.clear(); lp2.clear(); hp.clear(); hp2.clear(); post.clear()
+            dcX = 0f; dcY = 0f; env = 0f
+        }
+    }
+
+    private class VirtualBass(val out: Float, val sub: Float) {
+        val lp = Biquad()
+        val lp2 = Biquad()
+        val hp = Biquad()
+        val hp2 = Biquad()
+        val post = Biquad()
+        var dcR = 0f
+        var rel = 0f
 
         fun setCoeffs(cutoff: Double, sampleRate: Double) {
             val lpBand = Band("lowpass", cutoff, 0.0, 0.707)
@@ -346,92 +217,323 @@ class PlayerEq(initialSettings: Settings) {
             val postBand = Band("lowpass", max(cutoff * 4.5, 500.0), 0.0, 0.707)
             post.setCoeffs(postBand, sampleRate)
             if (sampleRate > 0) {
-                dcR = exp(-2 * PI * 20 / sampleRate)
-                rel = exp(-1 / (0.08 * sampleRate))
+                dcR = exp(-2 * PI * 20 / sampleRate).toFloat()
+                rel = exp(-1 / (0.08 * sampleRate)).toFloat()
+            }
+        }
+    }
+
+    private var filters: Array<Filter> = emptyArray()
+    private var bassState = BassState()
+    private var bass: VirtualBass? = null
+    private var preampF = 1f
+    private var activeFlag = false
+    private var rate = 48000.0
+
+    /** 每个频段 8 个 Float：[L:x1,x2,y1,y2, R:x1,x2,y1,y2]，下标 = 频段下标 * 8 */
+    private var bandState = FloatArray(0)
+
+    /** 复用的浮点暂存缓冲，长度 >= frames * channels */
+    private var scratch = FloatArray(4096)
+
+    init {
+        rebuild()
+    }
+
+    /** 播放中热更新：只重算系数，延迟线状态按频段下标保留 */
+    fun applySettings(newSettings: Settings) {
+        settings = newSettings
+        rebuild()
+    }
+
+    fun setSampleRate(sampleRate: Double) {
+        if (sampleRate <= 0 || sampleRate == rate) return
+        rate = sampleRate
+        rebuild()
+    }
+
+    /** 切歌或 seek 时清空延迟线，避免拖尾 */
+    fun reset() {
+        java.util.Arrays.fill(bandState, 0f)
+        bassState.clear()
+    }
+
+    private fun rebuild() {
+        val s = settings
+        if (!s.enabled) {
+            activeFlag = false
+            filters = emptyArray()
+            bass = null
+            return
+        }
+        val bands = s.bands
+        ensureState(bands.size)
+        val built = ArrayList<Filter>()
+        for ((bi, band) in bands.withIndex()) {
+            if (!bandActive(band)) continue
+            val b = Biquad()
+            b.setCoeffs(band, rate)
+            built.add(Filter(b, bi))
+        }
+        val preamp = 10.0.pow(s.preamp / 20.0)
+        var bassObj: VirtualBass? = null
+        var amount = s.virtualBass / 100.0
+        if (amount > 0) {
+            if (amount > 1.0) amount = 1.0
+            amount *= VB_MAX_SCALE
+            val freq = if (s.virtualBassFreq <= 0) VB_DEFAULT_FREQ else s.virtualBassFreq
+            bassObj = VirtualBass(
+                (amount * VB_OUT_GAIN).toFloat(),
+                min(amount * VB_SUB_PER_AMOUNT, VB_MAX_SUB).toFloat()
+            )
+            bassObj.setCoeffs(freq, rate)
+        }
+        if (built.isEmpty() && preamp == 1.0 && bassObj == null) {
+            filters = emptyArray()
+            bass = null
+            activeFlag = false
+            return
+        }
+        filters = built.toTypedArray()
+        bass = bassObj
+        preampF = preamp.toFloat()
+        activeFlag = true
+    }
+
+    private fun ensureState(n: Int) {
+        val need = n * 8
+        if (bandState.size == need) return
+        val fresh = FloatArray(need)
+        val copy = min(bandState.size, need)
+        if (copy > 0) System.arraycopy(bandState, 0, fresh, 0, copy)
+        bandState = fresh
+    }
+
+    /**
+     * 原地处理交错 16bit PCM。channels 为 1 或 2。
+     * 逻辑与 Go Process 一致：preamp -> 虚拟低音 -> 各非 0dB 频段 -> softLimit。
+     */
+    fun process(samples: ShortArray, frames: Int, channels: Int) {
+        if (!activeFlag) return
+        if (channels != 1 && channels != 2) return
+        val n = frames * channels
+        if (n <= 0) return
+        if (scratch.size < n) scratch = FloatArray(n)
+        val buf = scratch
+
+        // 1) 拷贝并乘前级
+        val pre = preampF
+        if (pre == 1f) {
+            var i = 0
+            while (i < n) {
+                buf[i] = samples[i].toFloat()
+                i++
+            }
+        } else {
+            var i = 0
+            while (i < n) {
+                buf[i] = samples[i] * pre
+                i++
             }
         }
 
-        fun process(s: VirtualBassState, lIn: Double, rIn: Double) {
-            var l = lIn
-            var r = rIn
-            val x = (l + r) * 0.5
-            val y = x - s.dcX + dcR * s.dcY
-            s.dcX = x
-            s.dcY = y
-            var m = lp.process(s.lp, y, 0)
-            m = lp2.process(s.lp2, m, 0)
+        // 2) 虚拟低音（声道耦合，只能逐帧）
+        val bassObj = bass
+        if (bassObj != null) processBass(bassObj, buf, frames, channels)
+
+        // 3) 各频段：按频段整块处理，系数/状态全部提成局部变量
+        val filterArr = filters
+        val fc = filterArr.size
+        val states = bandState
+        var fi = 0
+        if (channels == 2) {
+            while (fi < fc) {
+                val filter = filterArr[fi]
+                val c = filter.coeffs
+                val b0 = c.b0; val b1 = c.b1; val b2 = c.b2; val a1 = c.a1; val a2 = c.a2
+                val base = filter.band * 8
+                var x1l = states[base]; var x2l = states[base + 1]
+                var y1l = states[base + 2]; var y2l = states[base + 3]
+                var x1r = states[base + 4]; var x2r = states[base + 5]
+                var y1r = states[base + 6]; var y2r = states[base + 7]
+                var f = 0
+                while (f < frames) {
+                    val p = f + f
+                    val xl = buf[p]
+                    val yl = b0 * xl + b1 * x1l + b2 * x2l - a1 * y1l - a2 * y2l
+                    x2l = x1l; x1l = xl; y2l = y1l; y1l = yl
+                    buf[p] = yl
+                    val xr = buf[p + 1]
+                    val yr = b0 * xr + b1 * x1r + b2 * x2r - a1 * y1r - a2 * y2r
+                    x2r = x1r; x1r = xr; y2r = y1r; y1r = yr
+                    buf[p + 1] = yr
+                    f++
+                }
+                states[base] = x1l; states[base + 1] = x2l
+                states[base + 2] = y1l; states[base + 3] = y2l
+                states[base + 4] = x1r; states[base + 5] = x2r
+                states[base + 6] = y1r; states[base + 7] = y2r
+                fi++
+            }
+        } else {
+            while (fi < fc) {
+                val filter = filterArr[fi]
+                val c = filter.coeffs
+                val b0 = c.b0; val b1 = c.b1; val b2 = c.b2; val a1 = c.a1; val a2 = c.a2
+                val base = filter.band * 8
+                var x1 = states[base]; var x2 = states[base + 1]
+                var y1 = states[base + 2]; var y2 = states[base + 3]
+                var f = 0
+                while (f < frames) {
+                    val x = buf[f]
+                    val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                    x2 = x1; x1 = x; y2 = y1; y1 = y
+                    buf[f] = y
+                    f++
+                }
+                states[base] = x1; states[base + 1] = x2
+                states[base + 2] = y1; states[base + 3] = y2
+                fi++
+            }
+        }
+
+        // 4) 写回：有虚拟低音时先过 softLimit，统一四舍五入
+        if (bassObj != null) {
+            var i = 0
+            while (i < n) {
+                var v = buf[i]
+                if (v > VB_KNEE_F) {
+                    val d = v - VB_KNEE_F
+                    v = VB_KNEE_F + d / (1f + d / (32767f - VB_KNEE_F))
+                } else if (v < -VB_KNEE_F) {
+                    val d = -v - VB_KNEE_F
+                    v = -VB_KNEE_F - d / (1f + d / (32767f - VB_KNEE_F))
+                }
+                val r = if (v >= 0f) (v + 0.5f).toInt() else (v - 0.5f).toInt()
+                samples[i] = (if (r > 32767) 32767 else if (r < -32768) -32768 else r).toShort()
+                i++
+            }
+        } else {
+            var i = 0
+            while (i < n) {
+                val v = buf[i]
+                val r = if (v >= 0f) (v + 0.5f).toInt() else (v - 0.5f).toInt()
+                samples[i] = (if (r > 32767) 32767 else if (r < -32768) -32768 else r).toShort()
+                i++
+            }
+        }
+    }
+
+    /** 虚拟低音整块处理，所有系数与延迟线提到局部变量 */
+    private fun processBass(bass: VirtualBass, buf: FloatArray, frames: Int, channels: Int) {
+        val lp = bass.lp
+        val lp2 = bass.lp2
+        val hp = bass.hp
+        val hp2 = bass.hp2
+        val post = bass.post
+        val st = bassState
+
+        val l0 = lp.b0; val l1 = lp.b1; val l2 = lp.b2; val la1 = lp.a1; val la2 = lp.a2
+        val m0 = lp2.b0; val m1 = lp2.b1; val m2 = lp2.b2; val ma1 = lp2.a1; val ma2 = lp2.a2
+        val h0 = hp.b0; val h1 = hp.b1; val h2 = hp.b2; val ha1 = hp.a1; val ha2 = hp.a2
+        val k0 = hp2.b0; val k1 = hp2.b1; val k2 = hp2.b2; val ka1 = hp2.a1; val ka2 = hp2.a2
+        val p0 = post.b0; val p1 = post.b1; val p2 = post.b2; val pa1 = post.a1; val pa2 = post.a2
+
+        var lx1 = st.lp.x1; var lx2 = st.lp.x2; var ly1 = st.lp.y1; var ly2 = st.lp.y2
+        var mx1 = st.lp2.x1; var mx2 = st.lp2.x2; var my1 = st.lp2.y1; var my2 = st.lp2.y2
+        var hx1 = st.hp.x1; var hx2 = st.hp.x2; var hy1 = st.hp.y1; var hy2 = st.hp.y2
+        var kx1 = st.hp2.x1; var kx2 = st.hp2.x2; var ky1 = st.hp2.y1; var ky2 = st.hp2.y2
+        var px1 = st.post.x1; var px2 = st.post.x2; var py1 = st.post.y1; var py2 = st.post.y2
+        var dcX = st.dcX; var dcY = st.dcY; var env = st.env
+
+        val dcR = bass.dcR
+        val rel = bass.rel
+        val out = bass.out
+        val sub = bass.sub
+        val stereo = channels == 2
+
+        var f = 0
+        while (f < frames) {
+            val p = if (stereo) f + f else f
+            var l = buf[p]
+            var r = if (stereo) buf[p + 1] else l
+
+            val x = (l + r) * 0.5f
+            val y = x - dcX + dcR * dcY
+            dcX = x
+            dcY = y
+
+            // lp -> lp2
+            val lt = l0 * y + l1 * lx1 + l2 * lx2 - la1 * ly1 - la2 * ly2
+            lx2 = lx1; lx1 = y; ly2 = ly1; ly1 = lt
+            val m = m0 * lt + m1 * mx1 + m2 * mx2 - ma1 * my1 - ma2 * my2
+            mx2 = mx1; mx1 = lt; my2 = my1; my1 = m
 
             val a = abs(m)
-            var env = s.env * rel
+            env *= rel
             if (a > env) env = a
-            s.env = env
 
             val subVal = sub * m
             l -= subVal
             r -= subVal
 
-            if (env <= VB_GATE) {
-                var h = hp.process(s.hp, 0.0, 0)
-                h = hp2.process(s.hp2, h, 0)
-                h = post.process(s.post, h, 0) * out
-                resL = l + h
-                resR = r + h
-                return
+            var h: Float
+            if (env <= VB_GATE_F) {
+                // h = post(hp2(hp(0))) * out
+                val hv = h1 * hx1 + h2 * hx2 - ha1 * hy1 - ha2 * hy2
+                hx2 = hx1; hx1 = 0f; hy2 = hy1; hy1 = hv
+                val kw = k0 * hv + k1 * kx1 + k2 * kx2 - ka1 * ky1 - ka2 * ky2
+                kx2 = kx1; kx1 = hv; ky2 = ky1; ky1 = kw
+                val pw = p0 * kw + p1 * px1 + p2 * px2 - pa1 * py1 - pa2 * py2
+                px2 = px1; px1 = kw; py2 = py1; py1 = pw
+                h = pw * out
+            } else {
+                var u = m / env
+                u = u * (1f + VB_DRIVE_F) / (1f + VB_DRIVE_F * abs(u))
+                val u2 = u * u
+                val t2 = 2f * u2 - 1f
+                val t3 = u * (4f * u2 - 3f)
+                val t4 = 2f * u * t3 - t2
+                h = (VB_W2_F * t2 + VB_W3_F * t3 + VB_W4_F * t4) * VB_WNORM_F
+                var gate = (env - VB_GATE_F) * (1f / (VB_GATE_F * 3f))
+                if (gate > 1f) gate = 1f
+                val lvl = env * (2f * VB_REF_F) / (env + VB_REF_F)
+                h *= lvl * gate
+                val hv = h0 * h + h1 * hx1 + h2 * hx2 - ha1 * hy1 - ha2 * hy2
+                hx2 = hx1; hx1 = h; hy2 = hy1; hy1 = hv
+                val kw = k0 * hv + k1 * kx1 + k2 * kx2 - ka1 * ky1 - ka2 * ky2
+                kx2 = kx1; kx1 = hv; ky2 = ky1; ky1 = kw
+                val pw = p0 * kw + p1 * px1 + p2 * px2 - pa1 * py1 - pa2 * py2
+                px2 = px1; px1 = kw; py2 = py1; py1 = pw
+                h = pw * out
             }
 
-            var u = m / env
-            u = u * (1 + VB_DRIVE) / (1 + VB_DRIVE * abs(u))
-            val u2 = u * u
-            val t2 = 2 * u2 - 1
-            val t3 = u * (4 * u2 - 3)
-            val t4 = 2 * u * t3 - t2
-            var h = (VB_W2 * t2 + VB_W3 * t3 + VB_W4 * t4) * VB_WNORM
-
-            var gate = (env - VB_GATE) * (1 / (VB_GATE * 3))
-            if (gate > 1) gate = 1.0
-            val lvl = env * (2 * VB_REF) / (env + VB_REF)
-            h *= lvl * gate
-
-            h = hp.process(s.hp, h, 0)
-            h = hp2.process(s.hp2, h, 0)
-            h = post.process(s.post, h, 0) * out
-            resL = l + h
-            resR = r + h
+            buf[p] = l + h
+            if (stereo) buf[p + 1] = r + h
+            f++
         }
-    }
 
-    private fun softLimit(v: Double): Double {
-        if (v > VB_KNEE) {
-            val d = v - VB_KNEE
-            return VB_KNEE + d / (1 + d / (32767 - VB_KNEE))
-        }
-        if (v < -VB_KNEE) {
-            val d = -v - VB_KNEE
-            return -VB_KNEE - d / (1 + d / (32767 - VB_KNEE))
-        }
-        return v
-    }
-
-    private fun clampS16(v: Double): Short {
-        if (v > 32767.0) return 32767
-        if (v < -32768.0) return -32768
-        val r = if (v >= 0) floor(v + 0.5) else ceil(v - 0.5)
-        return r.toInt().toShort()
+        st.lp.x1 = lx1; st.lp.x2 = lx2; st.lp.y1 = ly1; st.lp.y2 = ly2
+        st.lp2.x1 = mx1; st.lp2.x2 = mx2; st.lp2.y1 = my1; st.lp2.y2 = my2
+        st.hp.x1 = hx1; st.hp.x2 = hx2; st.hp.y1 = hy1; st.hp.y2 = hy2
+        st.hp2.x1 = kx1; st.hp2.x2 = kx2; st.hp2.y1 = ky1; st.hp2.y2 = ky2
+        st.post.x1 = px1; st.post.x2 = px2; st.post.y1 = py1; st.post.y2 = py2
+        st.dcX = dcX; st.dcY = dcY; st.env = env
     }
 }
 
 private fun bandActive(band: PlayerEq.Band): Boolean = band.gain != 0.0 && band.freq > 0.0
 
 private const val VB_DEFAULT_FREQ = 100.0
-private const val VB_GATE = 96.0
-private const val VB_REF = 6000.0
 private const val VB_OUT_GAIN = 4.0
 private const val VB_MAX_SCALE = 2.5
 private const val VB_SUB_PER_AMOUNT = 0.4
 private const val VB_MAX_SUB = 0.8
-private const val VB_DRIVE = 1.5
-private const val VB_W2 = 1.0
-private const val VB_W3 = 0.6
-private const val VB_W4 = 0.3
-private const val VB_WNORM = 1.0 / (VB_W2 + VB_W3 + VB_W4)
-private const val VB_KNEE = 26000.0
+private const val VB_GATE_F = 96f
+private const val VB_REF_F = 6000f
+private const val VB_DRIVE_F = 1.5f
+private const val VB_W2_F = 1.0f
+private const val VB_W3_F = 0.6f
+private const val VB_W4_F = 0.3f
+private const val VB_WNORM_F = 1.0f / (VB_W2_F + VB_W3_F + VB_W4_F)
+private const val VB_KNEE_F = 26000f
