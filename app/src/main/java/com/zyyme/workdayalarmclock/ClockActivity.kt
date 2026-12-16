@@ -783,8 +783,14 @@ class ClockActivity : AppCompatActivity() {
         val shortSideDp = shortSidePx / density
         val longByShort = longSidePx.toFloat() / shortSidePx
         val tinyScreen = shortSideDp < PLAYER_PANEL_TINY_DP
-        val panelWidth: Int
-        val panelHeight: Int
+        // 圆屏的圆遮罩/卡片直径 = 当前宽度 × 0.88，圆心固定在 (W/2, W/2)；
+        // 圆切屏在系统里是 W×H（H<W）的长方形，只是底部被切掉，圆本身不变，
+        // 卡片高度要减掉底部被切掉的高度，不能按整圆高度算。
+        val roundDiameter = if (isRoundScreen) {
+            (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt().coerceAtLeast(0)
+        } else 0
+        var panelWidth: Int
+        var panelHeight: Int
         if (tinyScreen && longByShort <= PLAYER_PANEL_FULLSCREEN_MAX_ASPECT) {
             // 又小又接近正方：再留边距没意义，直接铺满
             panelWidth = contentWidth
@@ -798,6 +804,11 @@ class ClockActivity : AppCompatActivity() {
             val sideDp = minOf(shortSideDp * PLAYER_PANEL_SIDE_RATIO, PLAYER_PANEL_IDEAL_DP)
             panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
             panelHeight = panelWidth
+        }
+        if (isRoundScreen) {
+            // 圆切屏的直径可能比短边占比还小，播放控件不能比卡片还大
+            panelWidth = panelWidth.coerceAtMost(roundDiameter)
+            panelHeight = panelHeight.coerceAtMost(roundDiameter)
         }
         // 一整张卡片：播放控件和待播放列表共用背景
         // 横屏且宽度够放两个现有方形控件 → 左右并排；其余（竖屏/小屏/圆屏/宽度不够）→ 上下
@@ -820,18 +831,15 @@ class ClockActivity : AppCompatActivity() {
             cardTopMargin = 0
         } else {
             if (isRoundScreen) {
-                // 圆屏：卡片做成和圆遮罩一样大的正方形（直径 = 宽 * 0.88）居中并裁成圆形，
-                // 内容在圆里上下滚，也不会画出圆外；手表级小屏本来就铺满整屏，保持原尺寸
-                if (tinyScreen) {
-                    cardWidth = contentWidth
-                    cardHeight = contentHeight
-                } else {
-                    val diameter = (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt()
-                    cardWidth = diameter
-                    cardHeight = diameter
-                }
-                cardGravity = Gravity.CENTER
-                cardTopMargin = 0
+                // 圆屏：卡片做成和圆遮罩一样大的正方形并裁成圆形，圆心对齐 (W/2, W/2)。
+                // 圆切屏底部被切掉，卡片可见高度 = 直径 - 被切掉的高度（即到屏幕底边为止），
+                // 不能继续用整圆高度，否则底部内容会超出可见区域
+                val top = ((contentWidth - roundDiameter) / 2f).toInt()
+                val maxHeight = (contentHeight - top).coerceAtLeast(0)
+                cardWidth = roundDiameter
+                cardHeight = minOf(roundDiameter, maxHeight)
+                cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                cardTopMargin = top
             } else {
                 cardWidth = panelWidth
                 // 竖屏不占满整屏：卡片高度最多两个方块（上面播放控件 + 下面列表各占一个方块高）
@@ -920,7 +928,8 @@ class ClockActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     playerCard.outlineProvider = object : ViewOutlineProvider() {
                         override fun getOutline(view: View, outline: Outline) {
-                            outline.setOval(0, 0, view.width, view.height)
+                            // 圆切屏时卡片高度比宽度小，圆的直径仍按宽度算，底部由卡片边界裁掉
+                            outline.setOval(0, 0, view.width, view.width)
                         }
                     }
                     playerCard.clipToOutline = true
