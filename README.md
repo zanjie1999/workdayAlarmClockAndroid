@@ -224,8 +224,16 @@ http://设备IP:8880/abc/brightness
 在小尺寸屏幕上控件会铺满屏幕：  
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/3ef627bc-c870-4f0e-bacc-b5c7dd8cff04" />
 
+向下滚动可以看到播放列表：  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/59abb41a-026b-4fdb-91f7-d0553a3da7cb" />
+
 在稍大屏的幕上会居中显示：  
-<img width="400" alt="image" src="https://github.com/user-attachments/assets/e7bd4131-0524-4035-9042-31ae83e0ddd7" />
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/2049e500-0c19-45d7-81dc-37bf41902412" />
+
+横屏时则是左右布局：  
+<img width="1280" height="960" alt="10a54be1cde8e8e8f0e29c3d501a0f35_720" src="https://github.com/user-attachments/assets/23a5293f-3952-460b-971e-95a0b65f1b00" />
+
+
 
 开启吧唧模式后会只显示图片，可以设置多张图片，在菜单中切换，每小时自动切换，支持图片和视频（同 大屏时钟模式）  
 
@@ -238,6 +246,10 @@ http://设备IP:8880/abc/brightness
 <img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/8de92b6d-7a15-4380-a721-4c5a14292a18" />  
 长按中间的空白区域，可以进入设置，调节各个组件的位置和设置壁纸  
 也可以长按方向键确认键或回车键打开设置；设置打开后可用方向键移动、确认键或回车键选择  
+
+点击歌曲名称的位置可以显示播放列表：  
+<img width="500" alt="image" src="https://github.com/user-attachments/assets/23ceb8b7-4f16-4d08-aa3e-e30a038d3d8c" />
+
 将图片放到内置存储的 `zyymeWallpaper` 中可每小时随机轮换  
 界面为横屏设计，但是不限制屏幕方向，你看可以自行旋转屏幕  
 
@@ -269,6 +281,13 @@ http://设备IP:8880/abc/brightness
 代替启动器（也就是桌面），实现启动器启动应用这一功能，支持纯按键操作  
 控制台长按顶栏，点击时钟模式顶部（横屏没有这块），“应用”按钮，按HOME键，都可以打开  
 长按应用图标在列表中置顶/取消置顶，长按名称部分进入应用信息
+
+### 播放列表
+这其实是为了按键机开发的功能  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/4f2e3bab-e0a3-4fd2-ac13-a916f0bc8a62" />
+
+左右可以翻页，上下可以移动光标，确认可以播放，这样哪怕是播放默认的歌单，在随机后也能看到待播放的音乐  
+
 
 ### 无屏设备模式
 在右上角菜单勾选“无屏设备模式”后，电源键会按多击键处理：单击触发一键，双击下一首，三击上一首。同时勾选“作为桌面”时，Home键会回到控制台并触发一键。开机启动最终显示控制台，而不是时钟，节省性能
