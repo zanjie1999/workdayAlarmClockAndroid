@@ -805,7 +805,7 @@ class ClockActivity : AppCompatActivity() {
             panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
             panelHeight = panelWidth
         }
-        if (isRoundScreen) {
+        if (isRoundScreen && !tinyScreen) {
             // 圆切屏的直径可能比短边占比还小，播放控件不能比卡片还大
             panelWidth = panelWidth.coerceAtMost(roundDiameter)
             panelHeight = panelHeight.coerceAtMost(roundDiameter)
@@ -831,15 +831,23 @@ class ClockActivity : AppCompatActivity() {
             cardTopMargin = 0
         } else {
             if (isRoundScreen) {
-                // 圆屏：卡片做成和圆遮罩一样大的正方形并裁成圆形，圆心对齐 (W/2, W/2)。
-                // 圆切屏底部被切掉，卡片可见高度 = 直径 - 被切掉的高度（即到屏幕底边为止），
-                // 不能继续用整圆高度，否则底部内容会超出可见区域
-                val top = ((contentWidth - roundDiameter) / 2f).toInt()
-                val maxHeight = (contentHeight - top).coerceAtLeast(0)
-                cardWidth = roundDiameter
-                cardHeight = minOf(roundDiameter, maxHeight)
-                cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                cardTopMargin = top
+                if (tinyScreen) {
+                    // 手表级小屏仍然铺满整屏，只是裁成圆形（圆切屏底部按屏幕高度截断）
+                    cardWidth = contentWidth
+                    cardHeight = contentHeight
+                    cardGravity = Gravity.CENTER
+                    cardTopMargin = 0
+                } else {
+                    // 圆屏：卡片做成和圆遮罩一样大的正方形并裁成圆形，圆心对齐 (W/2, W/2)。
+                    // 圆切屏底部被切掉，卡片可见高度 = 直径 - 被切掉的高度（即到屏幕底边为止），
+                    // 不能继续用整圆高度，否则底部内容会超出可见区域
+                    val top = ((contentWidth - roundDiameter) / 2f).toInt()
+                    val maxHeight = (contentHeight - top).coerceAtLeast(0)
+                    cardWidth = roundDiameter
+                    cardHeight = minOf(roundDiameter, maxHeight)
+                    cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    cardTopMargin = top
+                }
             } else {
                 cardWidth = panelWidth
                 // 竖屏不占满整屏：卡片高度最多两个方块（上面播放控件 + 下面列表各占一个方块高）
@@ -920,12 +928,18 @@ class ClockActivity : AppCompatActivity() {
         }
         queueList.isNestedScrollingEnabled = !scrollStacked
         // 圆屏把圆遮罩挂在整屏的遮罩层上，卡片本身透明；非圆屏用整张圆角矩形卡片背景
+        // 小屏全屏时遮罩也铺满整屏（直径 = W），非全屏才是 0.88W 的圆
+        if (isRoundScreen) {
+            val maskDiameter = if (tinyScreen) contentWidth.toFloat() else (contentWidth * PLAYER_PANEL_SIDE_RATIO)
+            roundPanelMask.setCircle(maskDiameter, contentWidth / 2f)
+        }
         if (isRoundScreen != roundPanelMaskApplied) {
             if (isRoundScreen) {
                 playerOverlay.background = roundPanelMask
                 playerCard.background = null
-                // 内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外（API 21+，本项目圆屏设备均满足）
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                // 非全屏圆屏：内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外（API 21+，本项目圆屏设备均满足）
+                // 小屏全屏时不需要额外裁剪，超出屏幕范围的部分本来就看不到，保持原样
+                if (!tinyScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     playerCard.outlineProvider = object : ViewOutlineProvider() {
                         override fun getOutline(view: View, outline: Outline) {
                             // 圆切屏时卡片高度比宽度小，圆的直径仍按宽度算，底部由卡片边界裁掉
@@ -933,6 +947,8 @@ class ClockActivity : AppCompatActivity() {
                         }
                     }
                     playerCard.clipToOutline = true
+                } else {
+                    playerCard.clipToOutline = false
                 }
             } else {
                 playerOverlay.background = null
@@ -953,8 +969,8 @@ class ClockActivity : AppCompatActivity() {
         if (tvSongName.paddingLeft != namePadding) {
             tvSongName.setPadding(namePadding, tvSongName.paddingTop, namePadding, tvSongName.paddingBottom)
         }
-        // 列表区：圆屏左右收进圆弧、底部多留一点，免得行和页脚被圆边切掉
-        val queuePadH = if (isRoundScreen) edgeWidth else (10 * density).toInt()
+        // 列表区：圆屏底部多留一点（H/8 最多 56dp），往上滑到中间就能看全，左右不用额外收
+        val queuePadH = (10 * density).toInt()
         val queuePadV = (6 * density).toInt()
         val queuePadBottom = if (isRoundScreen) ((contentHeight / 8).coerceAtMost((56 * density).toInt())) else queuePadV
         if (queuePanel.paddingLeft != queuePadH || queuePanel.paddingRight != queuePadH ||
@@ -2383,17 +2399,24 @@ class ClockActivity : AppCompatActivity() {
 
     /**
      * 圆屏的圆遮罩，挂在整屏的 playerOverlay 上，所有尺寸都取当前 activity 坐标（与物理朝向无关）：
-     * 直径 = 当前宽度 × 0.88，顶部再留 (1-0.88)/2 × 当前宽度，
-     * 当前屏幕比圆矮时只在当前底边被裁。用 shape=oval 会被拉成椭圆，所以自己画。
+     * 圆心固定在 (W/2, W/2)，直径由 activity 传入（非全屏 = W × 0.88，小屏全屏 = W），
+     * 当前屏幕比圆矮时（圆切屏）只在当前底边被裁。用 shape=oval 会被拉成椭圆，所以自己画。
      */
     private class CircleMaskDrawable(color: Int) : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        private var circleDiameter = 0f
+        private var circleCenterY = 0f
+
+        fun setCircle(diameter: Float, centerY: Float) {
+            if (circleDiameter == diameter && circleCenterY == centerY) return
+            circleDiameter = diameter
+            circleCenterY = centerY
+            invalidateSelf()
+        }
 
         override fun draw(canvas: Canvas) {
-            val diameter = bounds.width() * ClockActivity.PLAYER_PANEL_SIDE_RATIO
-            if (diameter <= 0f) return
-            val top = bounds.top + bounds.width() * (1f - ClockActivity.PLAYER_PANEL_SIDE_RATIO) / 2f
-            canvas.drawCircle(bounds.exactCenterX(), top + diameter / 2f, diameter / 2f, paint)
+            if (circleDiameter <= 0f) return
+            canvas.drawCircle(bounds.exactCenterX(), circleCenterY, circleDiameter / 2f, paint)
         }
 
         override fun setAlpha(alpha: Int) {
