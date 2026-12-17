@@ -30,6 +30,16 @@
             android:text="播放列表"
             android:textSize="18sp"
             android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btn_playlist_like"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/bg_playlist_back"
+            android:clickable="true"
+            android:contentDescription="收藏"
+            android:focusable="true"
+            android:src="@drawable/ic_playlist_like" />
     </LinearLayout>
 
     <androidx.recyclerview.widget.RecyclerView
