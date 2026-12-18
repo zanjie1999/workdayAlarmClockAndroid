@@ -76,44 +76,55 @@ internal class FragmentedMp4Muxer(
         }
     }
 
-    private val sampleDuration = max(1, TIMESCALE / config.frameRate)
-    private var fragmentSequence = 1
-    private var firstPresentationTimeUs: Long? = null
+    private data class PendingSample(
+        val data: ByteArray,
+        val keyFrame: Boolean,
+        val presentationTimeUs: Long
+    )
+
+    private val sampleDuration = max(1, TIMESCALE / config.frameRate).toLong()
+    private var sequence = 1
     private var nextDecodeTime = 0L
+    private var lastDuration = sampleDuration
+    private var pendingSample: PendingSample? = null
 
     fun initializationSegment(): ByteArray {
         return concat(fileTypeBox(), movieBox())
     }
 
+    /** 每帧时长按真实 PTS 差值写，时间轴严格首尾相接，避免出现空洞导致 MSE/播放器卡缓冲。 */
     fun mediaFragment(packet: CameraStreamPacket): ByteArray? {
         val sample = toAvcSample(packet.data) ?: return null
-        val firstPts = firstPresentationTimeUs ?: packet.presentationTimeUs.also {
-            firstPresentationTimeUs = it
+        val previous = pendingSample
+        pendingSample = PendingSample(sample, packet.keyFrame, packet.presentationTimeUs)
+        if (previous == null) return null
+        val deltaUs = packet.presentationTimeUs - previous.presentationTimeUs
+        val duration = if (deltaUs > 0L && deltaUs < 5_000_000L) {
+            max(1L, deltaUs * TIMESCALE / 1_000_000L)
+        } else {
+            lastDuration
         }
-        val timestampDecodeTime = max(
-            0L,
-            (packet.presentationTimeUs - firstPts) * TIMESCALE / 1_000_000L
-        )
-        val decodeTime = max(nextDecodeTime, timestampDecodeTime)
-        nextDecodeTime = decodeTime + sampleDuration
-
         val moofWithoutOffset = movieFragmentBox(
-            fragmentSequence,
-            decodeTime,
-            sample.size,
-            packet.keyFrame,
-            0
+            sequence,
+            nextDecodeTime,
+            previous.data.size,
+            previous.keyFrame,
+            0,
+            duration
         )
         val dataOffset = moofWithoutOffset.size + 8
         val moof = movieFragmentBox(
-            fragmentSequence,
-            decodeTime,
-            sample.size,
-            packet.keyFrame,
-            dataOffset
+            sequence,
+            nextDecodeTime,
+            previous.data.size,
+            previous.keyFrame,
+            dataOffset,
+            duration
         )
-        fragmentSequence++
-        return concat(moof, box("mdat", sample))
+        sequence++
+        nextDecodeTime += duration
+        lastDuration = duration
+        return concat(moof, box("mdat", previous.data))
     }
 
     private fun toAvcSample(annexB: ByteArray): ByteArray? {
@@ -302,7 +313,7 @@ internal class FragmentedMp4Muxer(
         return fullBox("trex", 0, 0, bytes {
             writeInt(TRACK_ID)
             writeInt(1)
-            writeInt(sampleDuration)
+            writeInt(sampleDuration.toInt())
             writeInt(0)
             writeInt(0x01010000)
         })
@@ -313,7 +324,8 @@ internal class FragmentedMp4Muxer(
         decodeTime: Long,
         sampleSize: Int,
         keyFrame: Boolean,
-        dataOffset: Int
+        dataOffset: Int,
+        fragmentDuration: Long
     ): ByteArray {
         val movieFragmentHeader = fullBox("mfhd", 0, 0, bytes {
             writeInt(sequence)
@@ -328,7 +340,7 @@ internal class FragmentedMp4Muxer(
         val trackRun = fullBox("trun", 0, 0x000701, bytes {
             writeInt(1)
             writeInt(dataOffset)
-            writeInt(sampleDuration)
+            writeInt(fragmentDuration.toInt())
             writeInt(sampleSize)
             writeInt(sampleFlags)
         })
