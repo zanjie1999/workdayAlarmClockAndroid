@@ -293,6 +293,7 @@ class MeService : Service() {
             field = value
             MainActivity.me?.updatePlaybackButton(value)
             DeskActivity.me?.updatePlaybackButton(value)
+            PlayListActivity.me?.updatePlaybackButton(value)
         }
     private var resumeAfterAudioFocusGain = false
     private var playbackGeneration = 0

@@ -542,7 +542,10 @@ class DeskActivity : AppCompatActivity() {
         queueList = findViewById(R.id.desk_queue_list)
         queueFooter = findViewById(R.id.desk_queue_footer)
         queueList.layoutManager = LinearLayoutManager(this)
-        queueAdapter = PlayQueueAdapter { item -> PlayQueueStore.jump(item.index) }
+        queueAdapter = PlayQueueAdapter { item ->
+            PlayQueueStore.jump(item.index)
+            queueList.scrollToPosition(0)
+        }
         queueList.adapter = queueAdapter
         queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

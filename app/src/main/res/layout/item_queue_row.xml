@@ -1,15 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/tv_queue_name"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/queue_row"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_queue_row"
-    android:ellipsize="end"
-    android:includeFontPadding="false"
-    android:maxLines="1"
+    android:clickable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
     android:paddingLeft="12dp"
     android:paddingTop="11dp"
-    android:paddingRight="12dp"
-    android:paddingBottom="11dp"
-    android:textColor="@color/queue_row_text"
-    android:textSize="15sp" />
+    android:paddingRight="4dp"
+    android:paddingBottom="11dp">
+
+    <TextView
+        android:id="@+id/tv_queue_name"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/queue_row_text"
+        android:textSize="15sp" />
+
+    <ImageView
+        android:id="@+id/iv_queue_like"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginLeft="4dp"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:contentDescription="收藏"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_playlist_like"
+        android:visibility="gone" />
+</LinearLayout>

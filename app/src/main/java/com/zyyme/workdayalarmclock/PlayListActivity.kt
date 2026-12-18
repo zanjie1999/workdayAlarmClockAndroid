@@ -17,10 +17,16 @@ import androidx.recyclerview.widget.RecyclerView
  */
 class PlayListActivity : AppCompatActivity() {
 
+    companion object {
+        @JvmStatic
+        var me: PlayListActivity? = null
+    }
+
     private lateinit var queueList: RecyclerView
     private lateinit var queueAdapter: PlayListAdapter
     private lateinit var tvStatus: TextView
     private lateinit var btnBack: ImageButton
+    private lateinit var btnPlay: ImageButton
     private lateinit var btnLike: ImageButton
     private var items: List<PlayQueueItem> = emptyList()
     private var focusedPos = -1
@@ -34,10 +40,15 @@ class PlayListActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_play_list)
+        me = this
 
         btnBack = findViewById(R.id.btn_playlist_back)
         btnBack.setOnClickListener {
             onBackPressed()
+        }
+        btnPlay = findViewById(R.id.btn_playlist_play)
+        btnPlay.setOnClickListener {
+            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
         btnLike = findViewById(R.id.btn_playlist_like)
         btnLike.setOnClickListener {
@@ -49,6 +60,7 @@ class PlayListActivity : AppCompatActivity() {
         queueList.layoutManager = LinearLayoutManager(this)
         queueAdapter = PlayListAdapter { item ->
             PlayQueueStore.jump(item.index)
+            queueList.scrollToPosition(0)
         }
         queueList.adapter = queueAdapter
         queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -67,6 +79,7 @@ class PlayListActivity : AppCompatActivity() {
         super.onResume()
         PlayQueueStore.setActive(true)
         refreshQueueUi()
+        updatePlaybackButton(MeService.me?.shouldShowPauseIcon() == true)
     }
 
     override fun onStop() {
@@ -76,8 +89,24 @@ class PlayListActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         PlayQueueStore.removeListener(queueListener)
+        if (me === this) me = null
         super.onDestroy()
     }
+
+    fun updatePlaybackButton(showPause: Boolean) {
+        runOnUiThread {
+            if (::btnPlay.isInitialized) {
+                if (btnPlay.isSelected != showPause) btnPlay.isSelected = showPause
+                val description = if (showPause) "暂停" else "播放"
+                if (btnPlay.contentDescription?.toString() != description) {
+                    btnPlay.contentDescription = description
+                }
+            }
+        }
+    }
+
+    private fun isHeaderButtonFocused(): Boolean =
+        currentFocus === btnBack || currentFocus === btnPlay || currentFocus === btnLike
 
     override fun onBackPressed() {
         finish()
@@ -87,13 +116,17 @@ class PlayListActivity : AppCompatActivity() {
         if (event != null) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val headerFocus = currentFocus === btnBack || currentFocus === btnLike
-                    if (headerFocus) {
+                    if (isHeaderButtonFocused()) {
                         if (event.action == KeyEvent.ACTION_DOWN) {
-                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && currentFocus === btnBack) {
-                                btnLike.requestFocus()
-                            } else if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && currentFocus === btnLike) {
-                                btnBack.requestFocus()
+                            when (event.keyCode) {
+                                KeyEvent.KEYCODE_DPAD_RIGHT -> when (currentFocus) {
+                                    btnBack -> btnPlay.requestFocus()
+                                    btnPlay -> btnLike.requestFocus()
+                                }
+                                KeyEvent.KEYCODE_DPAD_LEFT -> when (currentFocus) {
+                                    btnLike -> btnPlay.requestFocus()
+                                    btnPlay -> btnBack.requestFocus()
+                                }
                             }
                         }
                         return true
@@ -109,6 +142,7 @@ class PlayListActivity : AppCompatActivity() {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         when {
                             currentFocus === btnBack -> btnBack.performClick()
+                            currentFocus === btnPlay -> btnPlay.performClick()
                             currentFocus === btnLike -> btnLike.performClick()
                             else -> jumpFocusedItem()
                         }
@@ -117,14 +151,14 @@ class PlayListActivity : AppCompatActivity() {
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     val rowFocus = queueList.findFocus()
-                    if (currentFocus === btnBack || currentFocus === btnLike) return true
+                    if (isHeaderButtonFocused()) return true
                     if (rowFocus != null && rowFocus !== queueList && focusedPosition() <= 0) {
                         if (event.action == KeyEvent.ACTION_DOWN) btnBack.requestFocus()
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (currentFocus === btnBack || currentFocus === btnLike) {
+                    if (isHeaderButtonFocused()) {
                         if (event.action == KeyEvent.ACTION_DOWN && items.isNotEmpty()) {
                             focusPosition(focusedPos.coerceIn(0, items.lastIndex))
                         }
@@ -164,7 +198,7 @@ class PlayListActivity : AppCompatActivity() {
             focusPosition(currentPos)
         } else if (items.isNotEmpty()) {
             val focused = queueList.findFocus()
-            val headerFocus = currentFocus === btnBack || currentFocus === btnLike
+            val headerFocus = isHeaderButtonFocused()
             if (focused === queueList || (focused == null && !headerFocus)) {
                 // 刷新后焦点丢了就补回原来那一首，找不到再按位置兜底（焦点在顶部按钮上时不要抢回来）
                 val byIndex = items.indexOfFirst { it.index == focusedQueueIndex }
@@ -249,5 +283,6 @@ class PlayListActivity : AppCompatActivity() {
         focusedPos = position
         focusedQueueIndex = item.index
         PlayQueueStore.jump(item.index)
+        queueList.scrollToPosition(0)
     }
 }

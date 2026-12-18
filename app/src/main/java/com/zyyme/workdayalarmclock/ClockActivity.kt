@@ -1066,6 +1066,7 @@ class ClockActivity : AppCompatActivity() {
         queueList.layoutManager = LinearLayoutManager(this)
         queueAdapter = PlayQueueAdapter { item ->
             PlayQueueStore.jump(item.index)
+            if (queueScrollStacked) playerCardScroll.scrollTo(0, 0) else queueList.scrollToPosition(0)
             scheduleOverlayAutoHide()
         }
         queueList.adapter = queueAdapter
