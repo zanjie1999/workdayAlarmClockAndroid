@@ -7,6 +7,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.*
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Camera
 import android.media.AudioManager
@@ -171,6 +172,7 @@ class MeService : Service() {
         const val ACTION_FORWARD = "com.zyyme.workdayalarmclock.ACTION_FORWARD"
 
         const val NOTIFICATION_ID = 1
+        private const val NOTIFICATION_CHANNEL_ID = "me_bg_media"
         private const val MAX_PLAYBACK_RETRIES = 1
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
@@ -260,8 +262,10 @@ class MeService : Service() {
     var lastSetVol = -1
 
     private var batteryReceiver: BroadcastReceiver? = null
-    private var notificationBuilder: NotificationCompat.Builder? = null
     private var notificationManager: NotificationManager? = null
+    private var notificationTitle: String = ""
+    private var notificationLargeIcon: Bitmap? = null
+    private var notificationContentIntent: PendingIntent? = null
     private var nextWakePendingIntent: PendingIntent? = null
     private var preWakePendingIntent: PendingIntent? = null
     private var udpServerSocket: DatagramSocket? = null
@@ -294,6 +298,7 @@ class MeService : Service() {
             MainActivity.me?.updatePlaybackButton(value)
             DeskActivity.me?.updatePlaybackButton(value)
             PlayListActivity.me?.updatePlaybackButton(value)
+            refreshNotification()
         }
     private var resumeAfterAudioFocusGain = false
     private var playbackGeneration = 0
@@ -468,13 +473,13 @@ class MeService : Service() {
         // 初始化音频服务
         meMediaPlaybackManager = MeMediaPlaybackManager(this)
 
-        // 保活通知 8.0开始channel不是个字符串 不会保持唤醒
-        val channelId = "me_bg"
+        // 播放控制通知同时承担保活通知：MediaStyle + MediaSession，8.0 开始 channel 不是个字符串 不会保持唤醒
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        notificationLargeIcon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
         if (Build.VERSION.SDK_INT >= 26) {
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val notificationChannel = NotificationChannel(channelId, "保活通知", importance).apply {
-                description = "保活通知"
+            val importance = NotificationManager.IMPORTANCE_LOW
+            val notificationChannel = NotificationChannel(NOTIFICATION_CHANNEL_ID, "播放控制通知", importance).apply {
+                description = "播放控制和进度"
             }
             notificationManager?.createNotificationChannel(notificationChannel)
         }
@@ -482,69 +487,13 @@ class MeService : Service() {
         val mainIntent = MeSettings.createClockIntent(applicationContext)
         // 清除任务栈并创建新任务
         mainIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        val pendingIntent = PendingIntent.getActivity(
+        notificationContentIntent = PendingIntent.getActivity(
             applicationContext,
             0,
             mainIntent,
             PendingIntent.FLAG_IMMUTABLE
         )
-
-        notificationBuilder = NotificationCompat.Builder(this, channelId)
-            // 他一定要设置一个图标
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
-            .setSubText("正在运行")
-            .setContentTitle(this.getString(R.string.app_name))
-            .setContentText("咩咩")
-            .setUsesChronometer(true)
-            .setContentIntent(pendingIntent)
-            .setOnlyAlertOnce(true)
-
-        if (Build.VERSION.SDK_INT >= 21) {
-            // 媒体控制按钮
-            val sessionToken = meMediaPlaybackManager?.getSessionToken()
-            val mediaStyle = androidx.media.app.NotificationCompat.MediaStyle()
-                .setMediaSession(sessionToken)
-
-            notificationBuilder?.addAction(
-                NotificationCompat.Action(
-                    R.drawable.icon_previous,
-                    "上一首",
-                    createPendingIntentForAction(ACTION_PREVIOUS)
-                )
-            )
-            notificationBuilder?.addAction(
-                NotificationCompat.Action(
-                    R.drawable.icon_play,
-                    "播放",
-                    createPendingIntentForAction(ACTION_PLAY)
-                )
-            )
-            notificationBuilder?.addAction(
-                NotificationCompat.Action(
-                    R.drawable.icon_next,
-                    "下一首",
-                    createPendingIntentForAction(ACTION_NEXT)
-                )
-            )
-            notificationBuilder?.addAction(
-                NotificationCompat.Action(
-                    R.drawable.icon_stop,
-                    "停止",
-                    createPendingIntentForAction(ACTION_STOP)
-                )
-            )
-//            notificationBuilder?.addAction(
-//                NotificationCompat.Action(
-//                    android.R.drawable.ic_media_ff,
-//                    "快进",
-//                    createPendingIntentForAction(ACTION_FORWARD)
-//                )
-//            )
-            // 设置显示的按钮 缩小的时候
-            mediaStyle.setShowActionsInCompactView(0, 1, 2, 3)
-            notificationBuilder?.setStyle(mediaStyle)
-        }
+        notificationTitle = getString(R.string.app_name)
 
         syncAmbientBrightnessSetting()
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
@@ -861,10 +810,70 @@ class MeService : Service() {
     }
 
     fun updateNotificationTitle(newTitle: String) {
-        if (notificationBuilder != null && notificationManager != null) {
-            notificationBuilder?.setContentTitle(newTitle)
-            notificationManager?.notify(NOTIFICATION_ID, notificationBuilder?.build())
+        notificationTitle = newTitle
+        refreshNotification()
+    }
+
+    /** 按当前播放状态重建同一条通知并刷新（前台服务通知 / 媒体控制通知共用） */
+    private fun refreshNotification() {
+        if (notificationManager == null) return
+        val notification = buildNotification() ?: return
+        notificationManager?.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun buildNotification(): Notification? {
+        if (notificationManager == null) return null
+        val showPause = playWhenReady
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            // 他一定要设置一个图标
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setLargeIcon(notificationLargeIcon)
+            .setSubText("正在运行")
+            .setContentTitle(notificationTitle.ifEmpty { getString(R.string.app_name) })
+            .setContentText("咩咩")
+            .setUsesChronometer(true)
+            .setContentIntent(notificationContentIntent)
+            .setOnlyAlertOnce(true)
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            // 媒体控制按钮
+            val sessionToken = meMediaPlaybackManager?.getSessionToken()
+            val mediaStyle = androidx.media.app.NotificationCompat.MediaStyle()
+                .setMediaSession(sessionToken)
+
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.icon_previous,
+                    "上一首",
+                    createPendingIntentForAction(ACTION_PREVIOUS)
+                )
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    if (showPause) R.drawable.icon_pause else R.drawable.icon_play,
+                    if (showPause) "暂停" else "播放",
+                    createPendingIntentForAction(ACTION_PLAY)
+                )
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.icon_next,
+                    "下一首",
+                    createPendingIntentForAction(ACTION_NEXT)
+                )
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.icon_stop,
+                    "停止",
+                    createPendingIntentForAction(ACTION_STOP)
+                )
+            )
+            // 设置显示的按钮 缩小的时候
+            mediaStyle.setShowActionsInCompactView(0, 1, 2, 3)
+            builder.setStyle(mediaStyle)
         }
+        return builder.build()
     }
 
     fun syncCameraServerSetting() {
@@ -1474,7 +1483,7 @@ class MeService : Service() {
     private fun hasAnyMediaPermission(): Boolean = hasCameraPermission() || hasAudioPermission()
 
     private fun updateForegroundServiceType(cameraEnabled: Boolean, microphoneEnabled: Boolean) {
-        val notification = notificationBuilder?.build() ?: return
+        val notification = buildNotification() ?: return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -1819,7 +1828,12 @@ class MeService : Service() {
                         }
                     }
                 }
-                meMediaPlaybackManager?.updateMediaMetadata(65535, msg, null, null)
+                meMediaPlaybackManager?.updateMediaMetadata(
+                    playbackDurationMs.coerceAtLeast(0).toLong(),
+                    msg,
+                    null,
+                    null
+                )
                 PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("SEEK ")) {
                 // 移动进度条 单位是ms
@@ -2044,7 +2058,8 @@ class MeService : Service() {
      */
     fun onPause() {
         Log.d("logView MeService", "onPause")
-        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_PAUSED, 0)
+        snapshotPlaybackPosition()
+        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_PAUSED, lastKnownPositionMs.toLong())
         if (wakeLockPlay != null) {
             wakeLockPlay!!.release()
             wakeLockPlay = null
@@ -2062,7 +2077,7 @@ class MeService : Service() {
      */
     fun onPlay() {
         Log.d("logView MeService", "onPlay")
-        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_PLAYING, 0)
+        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_PLAYING, currentPlaybackPositionForState())
         // 如果没有唤醒锁，在开播时增加唤醒锁
         if (wakeLock == null && wakeLockPlay == null) {
             wakeLockPlay = (getSystemService(POWER_SERVICE) as PowerManager).run {
@@ -2106,7 +2121,7 @@ class MeService : Service() {
         loadProgress = -1
         isStop = false
         playerState = PlayerState.PREPARING
-        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 0)
+        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, lastKnownPositionMs.coerceAtLeast(0).toLong())
 
         val eq = eqSettings
         if (Build.VERSION.SDK_INT >= 16) {
@@ -2246,7 +2261,7 @@ class MeService : Service() {
         loadProgress = -1
         isStop = false
         playerState = PlayerState.PREPARING
-        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 0)
+        meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, lastKnownPositionMs.coerceAtLeast(0).toLong())
         ysSetLedsValue(MeYsLed.VIOLENCE_1, MeYsLed.VIOLENCE_4, 500)
         print2LogView("play播放 $url")
         val pcmPlayer = MePlayer(
@@ -2328,6 +2343,11 @@ class MeService : Service() {
 
         if (playWhenReady) {
             startAction()
+        } else {
+            meMediaPlaybackManager?.updatePlaybackState(
+                PlaybackStateCompat.STATE_PAUSED,
+                lastKnownPositionMs.coerceAtLeast(0).toLong()
+            )
         }
     }
 
@@ -2517,6 +2537,18 @@ class MeService : Service() {
         } catch (e: RuntimeException) {
             Log.w("MeService", "read playback position failed", e)
         }
+    }
+
+    /** 给 MediaSession 的 PlaybackState 用：优先读播放器实时位置，读不到时退回上次记录的位置 */
+    private fun currentPlaybackPositionForState(): Long {
+        if (isPlayerControllable()) {
+            try {
+                activePlayerPosition()?.let { return it.coerceAtLeast(0).toLong() }
+            } catch (e: RuntimeException) {
+                Log.w("MeService", "read playback position failed", e)
+            }
+        }
+        return lastKnownPositionMs.coerceAtLeast(0).toLong()
     }
 
     private fun isPlayerControllable(): Boolean {
@@ -2813,6 +2845,14 @@ class MeService : Service() {
                 player?.seekTo(clampedTarget)
                 eqPlayer?.seekTo(clampedTarget)
                 lastKnownPositionMs = clampedTarget
+                val playbackState = when (playerState) {
+                    PlayerState.PLAYING -> PlaybackStateCompat.STATE_PLAYING
+                    PlayerState.PAUSED, PlayerState.PREPARED -> PlaybackStateCompat.STATE_PAUSED
+                    else -> -1
+                }
+                if (playbackState != -1) {
+                    meMediaPlaybackManager?.updatePlaybackState(playbackState, clampedTarget.toLong())
+                }
             } catch (e: IllegalStateException) {
                 print2LogView("play跳转失败: $e")
             }

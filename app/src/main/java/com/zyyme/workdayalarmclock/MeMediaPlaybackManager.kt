@@ -105,6 +105,11 @@ class MeMediaPlaybackManager(
                 print2LogView("onSkipToPrevious called")
                 MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
             }
+
+            override fun onSeekTo(pos: Long) {
+                print2LogView("onSeekTo called: $pos")
+                MeService.me?.seekPlaybackTo(pos.toInt())
+            }
         })
 
         mediaSession?.setFlags(
