@@ -40,7 +40,8 @@
             android:clickable="true"
             android:contentDescription="播放"
             android:focusable="true"
-            android:src="@drawable/icon_play_pause" />
+            android:src="@drawable/icon_play_pause"
+            android:tint="@color/playlist_row_text_normal" />
 
         <ImageButton
             android:id="@+id/btn_playlist_like"
