@@ -44,6 +44,7 @@ internal class AvcCameraPipeline(
         private const val MIN_BITRATE_BPS = 128_000
         private const val MAX_BITRATE_BPS = 20_000_000
         private const val BITRATE_LOG_INTERVAL_MS = 5_000L
+        private const val KEY_FRAME_REQUEST_INTERVAL_MS = 10_000L
         private val START_CODE = byteArrayOf(0, 0, 0, 1)
 
         private val AVC_LEVEL_NAMES = mapOf(
@@ -180,6 +181,8 @@ internal class AvcCameraPipeline(
     private var selectedFps = 0
     private var configuredBitrateBps = 0
     private var encoderParameterSummary = ""
+    @Volatile
+    private var lastKeyFrameRequestMs = 0L
 
     override val description: String
         get() = "H.264 ${selectedWidth}x${selectedHeight} ${selectedFps}fps"
@@ -210,6 +213,7 @@ internal class AvcCameraPipeline(
             log("H.264编码参数：$encoderParameterSummary")
             codecSurface = encoder.createInputSurface()
             encoder.start()
+            lastKeyFrameRequestMs = SystemClock.elapsedRealtime()
             startDrainThread(encoder)
 
             cameraManager.openCamera(
@@ -655,6 +659,11 @@ internal class AvcCameraPipeline(
             var windowFrames = 0
             try {
                 while (running.get()) {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs - lastKeyFrameRequestMs >= KEY_FRAME_REQUEST_INTERVAL_MS) {
+                        lastKeyFrameRequestMs = nowMs
+                        requestSyncFrame(encoder)
+                    }
                     when (val outputIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)) {
                         MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                         MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -808,8 +817,13 @@ internal class AvcCameraPipeline(
     }
 
     override fun requestKeyFrame() {
+        lastKeyFrameRequestMs = SystemClock.elapsedRealtime()
+        requestSyncFrame(codec)
+    }
+
+    private fun requestSyncFrame(target: MediaCodec?) {
         try {
-            codec?.setParameters(Bundle().apply {
+            target?.setParameters(Bundle().apply {
                 putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
             })
         } catch (_: Exception) {
