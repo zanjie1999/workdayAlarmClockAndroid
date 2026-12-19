@@ -34,7 +34,8 @@ internal class AacAudioPipeline(
     @Volatile var autoGain: Boolean = false
 ) {
     companion object {
-        private const val SAMPLE_RATE = 44_100
+        //叮咚Play的麦克风HAL只会输出16kHz单声道PCM，不管你设置成什么
+        private val SAMPLE_RATE = if (Build.MANUFACTURER + Build.MODEL == "Intelcht_mrd") 16_000 else 44_100
         private const val CHANNEL_COUNT = 1
         private const val BIT_RATE = 64_000
         private const val AAC_SAMPLES_PER_FRAME = 1_024
@@ -45,7 +46,7 @@ internal class AacAudioPipeline(
          * 自动增益按 20ms 一帧切：[AutoGain] 里"每帧最多升/降多少 dB"就是按 20ms 定的，
          * 一次 read（45~90ms）整段喂进去会让增益慢好几倍。
          */
-        private const val GAIN_FRAME_SAMPLES = SAMPLE_RATE / 50
+        private val GAIN_FRAME_SAMPLES = SAMPLE_RATE / 50
 
         fun isPlatformSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN
 
