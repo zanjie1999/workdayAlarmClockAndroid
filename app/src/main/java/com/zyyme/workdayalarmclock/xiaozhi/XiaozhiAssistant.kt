@@ -866,6 +866,10 @@ object XiaozhiAssistant {
             return
         }
         dispatch(XiaozhiStateMachine.Event.PlaybackDrained)
+        // 没开自动续听：状态机已经进 IDLE，这里负责把会话真正收掉（断开连接、还麦克风/音乐）
+        if (!stateMachine.autoContinue && stateMachine.state == XiaozhiStateMachine.State.IDLE) {
+            finishSession()
+        }
     }
 
     private fun onTts(state: String, text: String) {
