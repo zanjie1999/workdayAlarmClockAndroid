@@ -554,12 +554,12 @@ object MeUpdater {
         install(context, apk, pendingIsPlugin)
     }
 
-    private fun canInstallPackages(context: Context): Boolean {
+    fun canInstallPackages(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 26) return true
         return context.packageManager.canRequestPackageInstalls()
     }
 
-    private fun openInstallPermissionSettings(context: Context) {
+    fun openInstallPermissionSettings(context: Context) {
         try {
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

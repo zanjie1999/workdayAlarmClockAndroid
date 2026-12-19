@@ -575,32 +575,40 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDeviceAdminSettings() {
-        val devicePolicyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
-        if (devicePolicyManager.isAdminActive(adminComponentName)) {
-            try {
-                startActivity(Intent("android.settings.DEVICE_ADMIN_SETTINGS"))
-                Toast.makeText(this, "熄屏权限已授权", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                try {
-                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
-                    Toast.makeText(this, "请在安全设置中打开设备管理应用", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
-                }
+        try {
+            val devicePolicyManager = getSystemService(DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            if (devicePolicyManager == null) {
+                Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
+                return
             }
-            return
-        }
+            val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
+            if (devicePolicyManager.isAdminActive(adminComponentName)) {
+                try {
+                    startActivity(Intent("android.settings.DEVICE_ADMIN_SETTINGS"))
+                    Toast.makeText(this, "熄屏权限已授权", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                        Toast.makeText(this, "请在安全设置中打开设备管理应用", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
+                    }
+                }
+                return
+            }
 
-        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponentName)
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "远程锁屏需要这个权限"
-            )
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponentName)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "远程锁屏需要这个权限"
+                )
+            }
+            startActivity(intent)
+            Toast.makeText(this,"请激活设备管理员权限\n远程锁屏需要这个权限\n卸载app需要在这里卸载", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
         }
-        startActivity(intent)
-        Toast.makeText(this,"请激活设备管理员权限\n远程锁屏需要这个权限\n卸载app需要在这里卸载", Toast.LENGTH_LONG).show()
     }
 
     private fun hasDeviceAdminPermission(): Boolean {
@@ -609,8 +617,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAccessibilitySettings() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        Toast.makeText(this, "请开启工作咩闹钟辅助功能", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Toast.makeText(this, "请开启工作咩闹钟辅助功能", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                Toast.makeText(this, "请在系统设置中开启辅助功能", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "打开辅助功能设置失败", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun toggleCameraServer(currentlyChecked: Boolean) {

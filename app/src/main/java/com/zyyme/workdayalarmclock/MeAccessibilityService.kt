@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 
 class MeAccessibilityService : AccessibilityService() {
 
@@ -572,6 +573,20 @@ class MeAccessibilityService : AccessibilityService() {
         }
         // 辅助功能服务 开机启动
         StartupAppHelper.startAtBooted(this, accessibility = true)
+        // 辅助功能会用来自动安装更新，没给「安装未知应用」的话引导去授权
+        requestInstallPermissionIfNeeded()
+    }
+
+    /**
+     * 辅助功能启动后，如果还没授权「安装未知应用」，打开本应用的授权页。
+     * 精简系统可能没有这个设置页，打开逻辑内部已做兜底，失败只打日志不崩。
+     */
+    private fun requestInstallPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (MeUpdater.canInstallPackages(this)) return
+        MeUpdater.log("辅助功能已启动，请允许「安装未知应用」，否则自动更新无法安装")
+        Toast.makeText(this, "请允许「安装未知应用」\n否则辅助功能无法自动安装更新", Toast.LENGTH_LONG).show()
+        MeUpdater.openInstallPermissionSettings(this)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

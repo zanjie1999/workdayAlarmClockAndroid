@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
@@ -43,6 +44,8 @@ object XiaozhiAssistant {
     private const val SCO_CHIME_TIMEOUT_MS = 1000L
     /** 切了通话模式但没有蓝牙时，等路由稳定再放提示音的延时 */
     private const val WAKE_CHIME_ROUTE_SETTLE_MS = 300L
+    /** 读屏动作（点/滚/按键）之后到再读屏之间至少等这么久，等界面切换/动画稳定 */
+    private const val SCREEN_SETTLE_MS = 3000L
 
     // ---- 说话打断：播报期间靠音量突增判「有人在说话」 ----
     /** 判定窗口（帧），每帧 = 一次 read = 20ms */
@@ -131,6 +134,8 @@ object XiaozhiAssistant {
     private var lastPlaybackFlushAt = 0L
     private var lastInterruptAt = 0L
     private var lastInterruptDebugAt = 0L
+    /** 最近一次读屏动作（点/滚/按键）的时刻，SystemClock.uptimeMillis；0 表示本次运行还没用过 */
+    private var lastScreenActionAt = 0L
 
     private var lastWsUrl = ""
     private var lastToken = ""
@@ -832,18 +837,37 @@ object XiaozhiAssistant {
             },
             // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
             allowScreen = MeAccessibilityService.isRunning,
-            screenDump = { host?.screenDump() ?: "设备未就绪" },
+            screenDump = {
+                // 刚点完/滚完/按完马上读屏，读到的多半还是旧界面；等满 3 秒再读
+                val elapsed = SystemClock.uptimeMillis() - lastScreenActionAt
+                val wait = SCREEN_SETTLE_MS - elapsed
+                if (lastScreenActionAt != 0L && wait > 0) {
+                    log("读屏动作后等 ${wait}ms 再读屏")
+                    try {
+                        Thread.sleep(wait)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                host?.screenDump() ?: "设备未就绪"
+            },
             screenTap = { index ->
                 log("读屏点击 $index")
-                host?.screenTap(index) ?: "设备未就绪"
+                val result = host?.screenTap(index) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
             },
             screenScroll = { index, forward ->
                 log("读屏滚动 $index ${if (forward) "down" else "up"}")
-                host?.screenScroll(index, forward) ?: "设备未就绪"
+                val result = host?.screenScroll(index, forward) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
             },
             screenKey = { key ->
                 log("读屏按键 $key")
-                host?.screenKey(key) ?: "设备未就绪"
+                val result = host?.screenKey(key) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
             }
         )
         // 网关只在设备声明了 me.xiaozhi/vision 后才下发地址，打出来方便排查拍照为什么不可用
