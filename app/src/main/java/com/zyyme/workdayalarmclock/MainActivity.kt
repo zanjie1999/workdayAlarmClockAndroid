@@ -36,6 +36,7 @@ import kotlin.system.exitProcess
 import androidx.core.net.toUri
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
+import com.zyyme.workdayalarmclock.camera.LightSensorScreenController
 import com.zyyme.workdayalarmclock.notification.MeNotificationListenerService
 import com.zyyme.workdayalarmclock.wake.WakeWordDefaults
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
@@ -816,6 +817,21 @@ class MainActivity : AppCompatActivity() {
             text = "启用摄像头自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         }
+        // 没有环境光传感器硬件时不显示这两项
+        var lightSensorFields: Pair<EditText, EditText>? = null
+        if (LightSensorScreenController.hasLightSensor(this)) {
+            val lightWakeLux = numberInput(
+                "留空不启用",
+                MeSettings.getString(this, MeSettings.KEY_LIGHT_SENSOR_WAKE_LUX, "")
+            )
+            addNumberField("环境光传感器亮屏lux", lightWakeLux)
+            val lightCloseLux = numberInput(
+                "留空不启用",
+                MeSettings.getString(this, MeSettings.KEY_LIGHT_SENSOR_CLOSE_LUX, "")
+            )
+            addNumberField("环境光传感器熄屏lux", lightCloseLux)
+            lightSensorFields = lightWakeLux to lightCloseLux
+        }
         container.addView(enabledSwitch)
         val faceWakeSwitch = Switch(this).apply {
             text = "人脸检测触发亮屏/无人脸熄屏"
@@ -885,8 +901,9 @@ class MainActivity : AppCompatActivity() {
         addNumberField("检测间隔（分钟，可小数，0连续）", interval)
         val scroll = ScrollView(this).apply { addView(container) }
         val currentBrightnessLevel = MeService.me?.ambientBrightnessLevel() ?: 4
+        val currentLux = MeService.me?.ambientLightLux()?.let { "，环境光${it.toInt()}lux" } ?: ""
         val dialog = AlertDialog.Builder(this)
-            .setTitle("摄像头自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}）")
+            .setTitle("摄像头自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}$currentLux）")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存", null)
@@ -897,13 +914,16 @@ class MainActivity : AppCompatActivity() {
             ) {
                 MeService.me?.startAmbientBrightnessPreview()
             }
+            // 弹窗期间环境光传感器只读数显示到标题，不执行亮屏熄屏
+            MeService.me?.beginLightSensorPreview()
             val titleUpdater = object : Runnable {
                 override fun run() {
                     if (!dialog.isShowing) return
                     val level = MeService.me?.ambientBrightnessLevel() ?: 4
                     val value = MeService.me?.ambientBrightnessValue() ?: 255
                     val faceStatus = MeService.me?.ambientFaceStatus() ?: "未开启"
-                    dialog.setTitle("摄像头自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus）")
+                    val lux = MeService.me?.ambientLightLux()?.let { "，环境光${it.toInt()}lux" } ?: ""
+                    dialog.setTitle("摄像头自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus$lux）")
                     mainHandler.postDelayed(this, 500L)
                 }
             }
@@ -922,6 +942,16 @@ class MainActivity : AppCompatActivity() {
                     interval.error = "请输入大于等于0的分钟数"
                     return@setOnClickListener
                 }
+                val lightWakeText = lightSensorFields?.first?.text?.toString()?.trim().orEmpty()
+                val lightCloseText = lightSensorFields?.second?.text?.toString()?.trim().orEmpty()
+                if (lightWakeText.isNotEmpty() && LightSensorScreenController.parseLux(lightWakeText) == null) {
+                    lightSensorFields?.first?.error = "请输入大于等于0的整数"
+                    return@setOnClickListener
+                }
+                if (lightCloseText.isNotEmpty() && LightSensorScreenController.parseLux(lightCloseText) == null) {
+                    lightSensorFields?.second?.error = "请输入大于等于0的整数"
+                    return@setOnClickListener
+                }
 
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_BRIGHTNESS_1, levels[0])
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_BRIGHTNESS_2, levels[1])
@@ -937,6 +967,10 @@ class MainActivity : AppCompatActivity() {
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_AUTO_WAKE_LEVEL, wake)
                 MeSettings.setString(this, MeSettings.KEY_CAMERA_BRIGHTNESS_INTERVAL, intervalValue.trim())
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_FACE_WAKE, faceWakeSwitch.isChecked)
+                lightSensorFields?.let { (wakeInput, closeInput) ->
+                    MeSettings.setString(this, MeSettings.KEY_LIGHT_SENSOR_WAKE_LUX, wakeInput.text.toString().trim())
+                    MeSettings.setString(this, MeSettings.KEY_LIGHT_SENSOR_CLOSE_LUX, closeInput.text.toString().trim())
+                }
 
                 val shouldEnable = enabledSwitch.isChecked
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS, shouldEnable)
@@ -946,6 +980,7 @@ class MainActivity : AppCompatActivity() {
             dialog.setOnDismissListener {
                 mainHandler.removeCallbacks(titleUpdater)
                 MeService.me?.stopAmbientBrightnessPreview()
+                MeService.me?.endLightSensorPreview()
             }
         }
         dialog.show()

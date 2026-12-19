@@ -34,6 +34,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
+import com.zyyme.workdayalarmclock.camera.LightSensorScreenController
 import com.zyyme.workdayalarmclock.camera.CameraSizes
 import com.zyyme.workdayalarmclock.camera.CameraStreamFormat
 import com.zyyme.workdayalarmclock.camera.CameraStreamKey
@@ -273,6 +274,7 @@ class MeService : Service() {
     @Volatile private var framebufferStreaming = false
     @Volatile private var screenOffWhenStreamStop = false
     private lateinit var ambientBrightness: AmbientBrightnessController
+    private lateinit var lightSensorScreen: LightSensorScreenController
     private val mainHandler = Handler(Looper.getMainLooper())
     private val autoBackClockHandler = Handler(Looper.getMainLooper())
     private var autoBackClockRunnable: Runnable? = null
@@ -376,6 +378,10 @@ class MeService : Service() {
         ambientBrightness = AmbientBrightnessController(this) { message ->
             print2LogView(message)
         }
+        lightSensorScreen = LightSensorScreenController(this) { message ->
+            print2LogView(message)
+        }
+        lightSensorScreen.syncSettings()
     }
 
 
@@ -999,6 +1005,7 @@ class MeService : Service() {
             print2LogView("摄像头权限未授权，自动亮度未启动")
         }
         ambientBrightness.syncSettings()
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.syncSettings()
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
     }
 
@@ -1007,6 +1014,9 @@ class MeService : Service() {
     fun ambientBrightnessValue(): Int = ambientBrightness.currentSystemBrightness()
 
     fun ambientFaceStatus(): String = ambientBrightness.faceStatusText()
+
+    fun ambientLightLux(): Float? =
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.latestLux else null
 
     /**
      * 设备状态，一行紧凑 JSON，给小智的 MCP 工具直接当文本返回。
@@ -1454,6 +1464,14 @@ class MeService : Service() {
         ambientBrightness.setPreviewFaceWakeEnabled(enabled)
     }
 
+    fun beginLightSensorPreview() {
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.beginPreview()
+    }
+
+    fun endLightSensorPreview() {
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.endPreview()
+    }
+
     private fun cameraFeaturesEnabled(): Boolean {
         return (MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER) ||
             MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS) ||
@@ -1519,6 +1537,9 @@ class MeService : Service() {
         cameraHttpServer = null
         if (::ambientBrightness.isInitialized) {
             ambientBrightness.shutdown()
+        }
+        if (::lightSensorScreen.isInitialized) {
+            lightSensorScreen.shutdown()
         }
         cancelAutoBackToClock()
         startupClockReturnRunnable?.let { mainHandler.removeCallbacks(it) }

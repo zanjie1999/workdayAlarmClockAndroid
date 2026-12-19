@@ -84,6 +84,10 @@ object MeSettings {
     const val KEY_CAMERA_BRIGHTNESS_INTERVAL = "camera_brightness_interval"
     // 人脸识别
     const val KEY_CAMERA_FACE_WAKE = "camera_face_wake"
+    // 环境光传感器亮屏lux（留空不启用）
+    const val KEY_LIGHT_SENSOR_WAKE_LUX = "light_sensor_wake_lux"
+    // 环境光传感器熄屏lux（留空不启用）
+    const val KEY_LIGHT_SENSOR_CLOSE_LUX = "light_sensor_close_lux"
     // 大屏时钟遮罩
     const val KEY_DESK_MASK = "desk_mask"
     // 大屏时钟文字白色
