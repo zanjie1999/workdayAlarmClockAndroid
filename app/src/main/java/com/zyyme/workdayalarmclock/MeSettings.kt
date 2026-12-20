@@ -88,6 +88,10 @@ object MeSettings {
     const val KEY_LIGHT_SENSOR_WAKE_LUX = "light_sensor_wake_lux"
     // 环境光传感器熄屏lux（留空不启用）
     const val KEY_LIGHT_SENSOR_CLOSE_LUX = "light_sensor_close_lux"
+    // 定时亮屏（HHmm，留空不启用）
+    const val KEY_SCREEN_TIMER_ON = "screen_timer_on"
+    // 定时熄屏（HHmm，留空不启用）
+    const val KEY_SCREEN_TIMER_OFF = "screen_timer_off"
     // 大屏时钟遮罩
     const val KEY_DESK_MASK = "desk_mask"
     // 大屏时钟文字白色
@@ -186,6 +190,7 @@ object MeSettings {
     private val STRING_KEYS = setOf(
         KEY_NOTIFICATION_FORWARD_URL, KEY_TODO_URL, KEY_KEY_BINDINGS,
         KEY_CAMERA_PASSWORD, KEY_CAMERA_BRIGHTNESS_INTERVAL,
+        KEY_SCREEN_TIMER_ON, KEY_SCREEN_TIMER_OFF,
         KEY_XIAOZHI_OTA_URL, KEY_XIAOZHI_WS_URL, KEY_XIAOZHI_TOKEN,
         KEY_XIAOZHI_DEVICE_MAC, KEY_XIAOZHI_CLIENT_ID, KEY_XIAOZHI_MODE,
         KEY_XIAOZHI_WAKE_KEYWORDS

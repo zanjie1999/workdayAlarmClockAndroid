@@ -2,9 +2,11 @@ package com.zyyme.workdayalarmclock
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.content.ComponentName
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -899,11 +901,59 @@ class MainActivity : AppCompatActivity() {
             true
         )
         addNumberField("检测间隔（分钟，可小数，0连续）", interval)
+        fun timeInput(key: String): EditText {
+            val parsed = ScreenTimer.parseTime(MeSettings.getString(this, key, ""))
+            return EditText(this).apply {
+                hint = "留空不启用"
+                isFocusable = false
+                isFocusableInTouchMode = false
+                isCursorVisible = false
+                isClickable = true
+                setSingleLine(true)
+                setText(if (parsed != null) ScreenTimer.formatTime(parsed) else "")
+            }
+        }
+        val timerOnInput = timeInput(MeSettings.KEY_SCREEN_TIMER_ON)
+        val timerOffInput = timeInput(MeSettings.KEY_SCREEN_TIMER_OFF)
+        fun bindTimePicker(input: EditText) {
+            input.setOnClickListener {
+                val parsed = ScreenTimer.parseTime(input.text.toString())
+                val now = java.util.Calendar.getInstance()
+                val picker = TimePickerDialog(
+                    this,
+                    { _, hour, minute ->
+                        input.setText(ScreenTimer.formatTime(hour * 100 + minute))
+                        val on = ScreenTimer.parseTime(timerOnInput.text.toString())
+                        val off = ScreenTimer.parseTime(timerOffInput.text.toString())
+                        if (on != null && off != null && on == off) {
+                            timerOnInput.setText("")
+                            timerOffInput.setText("")
+                            Toast.makeText(
+                                this,
+                                "定时亮屏和定时熄屏时间相同，已清空",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    parsed?.div(100) ?: now.get(java.util.Calendar.HOUR_OF_DAY),
+                    parsed?.rem(100) ?: now.get(java.util.Calendar.MINUTE),
+                    true
+                )
+                picker.setButton(DialogInterface.BUTTON_NEUTRAL, "清除") { _, _ ->
+                    input.setText("")
+                }
+                picker.show()
+            }
+        }
+        bindTimePicker(timerOnInput)
+        bindTimePicker(timerOffInput)
+        addNumberField("定时亮屏", timerOnInput)
+        addNumberField("定时熄屏", timerOffInput)
         val scroll = ScrollView(this).apply { addView(container) }
         val currentBrightnessLevel = MeService.me?.ambientBrightnessLevel() ?: 4
         val currentLux = MeService.me?.ambientLightLux()?.let { "，环境光${it.toInt()}lux" } ?: ""
         val dialog = AlertDialog.Builder(this)
-            .setTitle("摄像头自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}$currentLux）")
+            .setTitle("当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}$currentLux")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存", null)
@@ -923,7 +973,7 @@ class MainActivity : AppCompatActivity() {
                     val value = MeService.me?.ambientBrightnessValue() ?: 255
                     val faceStatus = MeService.me?.ambientFaceStatus() ?: "未开启"
                     val lux = MeService.me?.ambientLightLux()?.let { "，环境光${it.toInt()}lux" } ?: ""
-                    dialog.setTitle("摄像头自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus$lux）")
+                    dialog.setTitle("当前等级 $level，系统亮度 $value，人脸：$faceStatus$lux")
                     mainHandler.postDelayed(this, 500L)
                 }
             }
@@ -966,6 +1016,15 @@ class MainActivity : AppCompatActivity() {
                 )
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_AUTO_WAKE_LEVEL, wake)
                 MeSettings.setString(this, MeSettings.KEY_CAMERA_BRIGHTNESS_INTERVAL, intervalValue.trim())
+                var timerOn = ScreenTimer.parseTime(timerOnInput.text.toString())?.let { ScreenTimer.storeTime(it) }.orEmpty()
+                var timerOff = ScreenTimer.parseTime(timerOffInput.text.toString())?.let { ScreenTimer.storeTime(it) }.orEmpty()
+                if (timerOn.isNotEmpty() && timerOn == timerOff) {
+                    timerOn = ""
+                    timerOff = ""
+                    Toast.makeText(this, "定时亮屏和定时熄屏时间相同，已清空", Toast.LENGTH_SHORT).show()
+                }
+                MeSettings.setString(this, MeSettings.KEY_SCREEN_TIMER_ON, timerOn)
+                MeSettings.setString(this, MeSettings.KEY_SCREEN_TIMER_OFF, timerOff)
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_FACE_WAKE, faceWakeSwitch.isChecked)
                 lightSensorFields?.let { (wakeInput, closeInput) ->
                     MeSettings.setString(this, MeSettings.KEY_LIGHT_SENSOR_WAKE_LUX, wakeInput.text.toString().trim())
@@ -975,6 +1034,7 @@ class MainActivity : AppCompatActivity() {
                 val shouldEnable = enabledSwitch.isChecked
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS, shouldEnable)
                 MeService.me?.syncAmbientBrightnessSetting()
+                ScreenTimer.sync(this)
                 dialog.dismiss()
             }
             dialog.setOnDismissListener {

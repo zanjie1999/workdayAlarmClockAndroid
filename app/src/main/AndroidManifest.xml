@@ -168,6 +168,10 @@
 <!--        </receiver>-->
 
         <receiver
+            android:name=".ScreenTimerReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".MeMediaButtonReceiver"
             android:exported="true">
             <intent-filter>

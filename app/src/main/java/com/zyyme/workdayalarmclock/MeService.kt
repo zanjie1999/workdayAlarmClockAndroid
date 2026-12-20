@@ -12,6 +12,8 @@ import android.graphics.BitmapFactory
 import android.hardware.Camera
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
@@ -460,7 +462,12 @@ class MeService : Service() {
         }
         if (startAction == ACTION_PREWAKE) {
             // 和 SCREENON 命令走同一套屏幕唤醒锁；只点亮屏幕，不启动任何 Activity。
-            mainHandler.post { wakeScreen() }
+            // 已有网络就不亮屏，没网才亮屏帮助 WiFi 重连。
+            if (hasNetwork()) {
+                print2LogView("预唤醒：已有网络，不点亮屏幕")
+            } else {
+                mainHandler.post { wakeScreen() }
+            }
         }
         if (me != null) {
             // 服务已经在跑，如果是定时器请求给个wake
@@ -504,6 +511,7 @@ class MeService : Service() {
         notificationTitle = getString(R.string.app_name)
 
         syncAmbientBrightnessSetting()
+        ScreenTimer.sync(applicationContext)
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
         syncCameraServerSetting()
         // 小智模块只需要上下文 + 宿主回调，放在"可能提前 return"之前接上
@@ -1584,6 +1592,18 @@ class MeService : Service() {
         super.onDestroy()
         // 不知道为什么服务进程不退出 给他退出强制回收掉
         System.exit(0)
+    }
+
+    /** 当前是否有可用的已连接网络（Wi-Fi、移动数据等都算） */
+    private fun hasNetwork(): Boolean {
+        val cm = applicationContext.getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        @Suppress("DEPRECATION")
+        return cm.activeNetworkInfo?.isConnected == true
     }
 
     @Suppress("DEPRECATION")
