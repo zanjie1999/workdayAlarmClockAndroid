@@ -115,6 +115,13 @@ internal class LightSensorScreenController(
     /** 按当前设置启用或停用传感器监听，启用时输出当前生效的规则 */
     fun syncSettings() = syncSettings(announce = true)
 
+    /** 当前环境光亮度是否满足亮屏条件（只配了熄屏lux时不算） */
+    fun isWakeConditionMet(): Boolean {
+        val wake = wakeLux(appContext) ?: return false
+        val lux = latestLux ?: return false
+        return lux >= wake
+    }
+
     private fun syncSettings(announce: Boolean) {
         val wake = wakeLux(appContext)
         val close = closeLux(appContext)

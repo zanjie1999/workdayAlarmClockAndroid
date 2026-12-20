@@ -909,7 +909,9 @@ class MeService : Service() {
                 framebufferStreaming = active
                 FramebufferFrameRenderer.setStreaming(active)
                 mainHandler.post { DeskActivity.me?.setFramebufferStreaming(active) }
-                if (screenOffWhenStreamStop && !active && !ambientBrightness.markScreenKeptOnForAlarm()) {
+                if (screenOffWhenStreamStop && !active && !ambientBrightness.markScreenKeptOnForAlarm() &&
+                    !(::lightSensorScreen.isInitialized && lightSensorScreen.isWakeConditionMet())
+                ) {
                     print2LogView("流停止且不满足亮屏条件 熄屏")
                     requestScreenOff()
                 }
@@ -1399,8 +1401,10 @@ class MeService : Service() {
                 DeskActivity.me?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
-        // 满足亮屏条件的会标记成因条件而亮
-        if (!ambientBrightness.markScreenKeptOnForAlarm()) {
+        // 满足亮屏条件的会标记成因条件而亮（环境光满足亮屏条件同样不熄屏）
+        if (!ambientBrightness.markScreenKeptOnForAlarm() &&
+            !(::lightSensorScreen.isInitialized && lightSensorScreen.isWakeConditionMet())
+        ) {
             if (framebufferStreaming) {
                 // 流停止且不满足亮屏条件后熄屏
                 screenOffWhenStreamStop = true
