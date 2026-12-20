@@ -27,7 +27,8 @@ import java.util.Locale
  */
 internal class LightSensorScreenController(
     context: Context,
-    private val log: (String) -> Unit
+    private val log: (String) -> Unit,
+    private val confirmScreenOffByCamera: ((Boolean) -> Unit) -> Boolean
 ) {
     companion object {
         private const val STABLE_MILLIS = 2_000L
@@ -76,6 +77,8 @@ internal class LightSensorScreenController(
     private var pendingSince = 0L
     private var lastActionAt = 0L
     private var closeBlockedLogged = false
+    private var confirmingClose = false
+    private var confirmToken = 0
     // 设置弹窗打开期间只读数用于显示，不执行亮屏熄屏
     @Volatile
     private var readOnly = false
@@ -102,6 +105,7 @@ internal class LightSensorScreenController(
     fun beginPreview() {
         if (lightSensor == null) return
         readOnly = true
+        cancelCameraConfirm()
         clearPending()
         if (!registered) register()
     }
@@ -123,6 +127,7 @@ internal class LightSensorScreenController(
     }
 
     private fun syncSettings(announce: Boolean) {
+        cancelCameraConfirm()
         val wake = wakeLux(appContext)
         val close = closeLux(appContext)
         if (lightSensor == null || (wake == null && close == null)) {
@@ -149,7 +154,13 @@ internal class LightSensorScreenController(
         if (!registered) return
         sensorManager?.unregisterListener(listener)
         registered = false
+        cancelCameraConfirm()
         clearPending()
+    }
+
+    private fun cancelCameraConfirm() {
+        confirmToken++
+        confirmingClose = false
     }
 
     private fun clearPending() {
@@ -176,6 +187,12 @@ internal class LightSensorScreenController(
         if (action == 0) {
             closeBlockedLogged = false
             clearPending()
+            return
+        }
+        if (action == ACTION_CLOSE && confirmingClose) {
+            pendingAction = 0
+            pendingSince = 0L
+            handler.removeCallbacks(confirmRunnable)
             return
         }
         if (action == ACTION_CLOSE && !canCloseScreen()) {
@@ -225,6 +242,10 @@ internal class LightSensorScreenController(
         val close = closeLux(appContext)
         val screenOn = isScreenOn()
         val action = resolveAction(lux, wake, close, screenOn)
+        if (action == ACTION_CLOSE && confirmingClose) {
+            clearPending()
+            return
+        }
         if (action != pendingAction) {
             clearPending()
             if (action != 0) evaluate()
@@ -258,9 +279,59 @@ internal class LightSensorScreenController(
                 MeService.Companion.me?.wakeScreenForAmbient()
             }
             ACTION_CLOSE -> {
+                if (close == null) return
+                if (startCameraConfirmIfNeeded(lux, close)) return
                 timedLog("环境光传感器：熄屏原因=环境亮度 ${lux.toInt()} lux 低于熄屏阈值 $close")
                 closeScreen()
             }
+        }
+    }
+
+    /**
+     * 环境光满足熄屏条件时，如摄像头自动亮度已开启且检查间隔>0，先让摄像头确认一次。
+     * 返回true表示等待摄像头回调，不直接熄屏；返回false表示按环境光原逻辑直接熄屏。
+     */
+    private fun startCameraConfirmIfNeeded(lux: Float, close: Int): Boolean {
+        if (confirmingClose) return true
+        val token = ++confirmToken
+        confirmingClose = true
+        val started = confirmScreenOffByCamera { confirmed ->
+            handler.post { onCameraCloseConfirmResult(token, confirmed) }
+        }
+        if (!started) {
+            if (token == confirmToken) confirmingClose = false
+            return false
+        }
+        timedLog("环境光传感器：环境亮度 ${lux.toInt()} lux 低于熄屏阈值 $close，等待摄像头确认")
+        return true
+    }
+
+    private fun onCameraCloseConfirmResult(token: Int, confirmed: Boolean) {
+        if (token != confirmToken || !confirmingClose || readOnly) return
+        confirmingClose = false
+        val lux = latestLux
+        val close = closeLux(appContext)
+        val now = SystemClock.elapsedRealtime()
+        if (!isScreenOn() || lux == null || close == null || lux > close) {
+            clearPending()
+            return
+        }
+        if (!canCloseScreen()) {
+            if (!closeBlockedLogged) {
+                closeBlockedLogged = true
+                timedLog("环境光传感器：环境亮度 ${lux.toInt()} lux 低于熄屏阈值 $close，但当前设置了保持亮屏，不熄屏")
+            }
+            clearPending()
+            return
+        }
+        lastActionAt = now
+        pendingAction = 0
+        pendingSince = 0L
+        if (confirmed) {
+            timedLog("环境光传感器：熄屏原因=环境亮度 ${lux.toInt()} lux 低于熄屏阈值 $close，摄像头确认符合关屏条件")
+            closeScreen()
+        } else {
+            timedLog("环境光传感器：环境亮度 ${lux.toInt()} lux 低于熄屏阈值 $close，摄像头确认不符合关屏条件，不熄屏")
         }
     }
 

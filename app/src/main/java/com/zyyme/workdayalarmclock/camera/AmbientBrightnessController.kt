@@ -32,6 +32,7 @@ internal class AmbientBrightnessController(
 ) {
     companion object {
         private val DEFAULT_BRIGHTNESS = intArrayOf(0, 8, 32, 96, 255)
+        private const val CONFIRM_WINDOW_MILLIS = 3_000L
         @Volatile private var latestLevel = 4
 
         fun applyLatestTo(window: Window) {
@@ -87,6 +88,14 @@ internal class AmbientBrightnessController(
     @Volatile private var faceDetectionActive = false
     private var brightnessWakeArmed = true
     private var lastFaceWakeAt = 0L
+    @Volatile private var confirmingScreenOff = false
+    private var confirmCallback: ((Boolean) -> Unit)? = null
+    private var confirmPendingLevel = -1
+    private var confirmPendingCount = 0
+    private var confirmSampledLevel = -1
+    private var confirmSawFace = false
+
+    private val finishScreenOffConfirm = Runnable { finishConfirmation() }
 
     private val faceMissingTimeout = object : Runnable {
         override fun run() {
@@ -101,6 +110,103 @@ internal class AmbientBrightnessController(
 
     val level: Int
         get() = levelValue.get()
+
+    /**
+     * 环境光传感器触发熄屏时调用：若摄像头自动亮度已开启、检查间隔>0 且配置了至少一种摄像头关屏条件，
+     * 则临时启动一次约3秒的摄像头采样，确认当前是否满足摄像头自动亮度的关屏条件。
+     * 返回 false 表示不需要摄像头确认，调用方按环境光原逻辑直接熄屏；
+     * 返回 true 表示已开始确认，onResult 会在主线程回调：true=可以熄屏（摄像头不可用/启动失败也回退为直接熄屏），
+     * false=摄像头确认当前不满足关屏条件（如拍到人脸或亮度未到关屏档位）。
+     */
+    fun confirmScreenOffByCamera(onResult: (Boolean) -> Unit): Boolean {
+        if (!needsCameraCloseConfirm()) return false
+        controlHandler.post {
+            if (!enabled || intervalMillis() <= 0L || previewActive) {
+                deliverConfirmResult(onResult, true)
+                return@post
+            }
+            if (ipCameraActive) {
+                // 摄像头被 IP 摄像头占用，无法确认，按环境光原逻辑直接熄屏
+                deliverConfirmResult(onResult, true)
+                return@post
+            }
+            if (confirmingScreenOff) finishConfirmation(forceResult = true, reschedulePeriodic = false)
+            controlHandler.removeCallbacks(periodicSample)
+            controlHandler.removeCallbacks(stopPeriodicSample)
+            controlHandler.removeCallbacks(faceMissingTimeout)
+            controlHandler.removeCallbacks(finishScreenOffConfirm)
+            sampler.stop()
+            beginCameraWarmup()
+            synchronized(this) {
+                confirmingScreenOff = true
+                confirmCallback = onResult
+                confirmPendingLevel = -1
+                confirmPendingCount = 0
+                confirmSampledLevel = -1
+                confirmSawFace = false
+            }
+            if (!sampler.start()) {
+                finishConfirmation(forceResult = true)
+                return@post
+            }
+            controlHandler.postDelayed(finishScreenOffConfirm, CONFIRM_WINDOW_MILLIS)
+        }
+        return true
+    }
+
+    private fun needsCameraCloseConfirm(): Boolean {
+        if (!enabled || intervalMillis() <= 0L) return false
+        return MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_FACE_WAKE) ||
+            MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_CLOSE_SCREEN) ||
+            MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_CLOSE_SCREEN_LEVEL_1)
+    }
+
+    private fun deliverConfirmResult(callback: (Boolean) -> Unit, result: Boolean) {
+        Handler(appContext.mainLooper).post { callback.invoke(result) }
+    }
+
+    private fun finishConfirmation(forceResult: Boolean? = null, reschedulePeriodic: Boolean = true) {
+        var callback: ((Boolean) -> Unit)?
+        var result = forceResult
+        synchronized(this) {
+            if (!confirmingScreenOff) return
+            confirmingScreenOff = false
+            callback = confirmCallback
+            confirmCallback = null
+            if (result == null) {
+                val faceEnabled = faceDetectionEnabled()
+                val brightnessClose = confirmSampledLevel >= 0 &&
+                    isBrightnessForcingScreenOff(confirmSampledLevel)
+                result = when {
+                    // 拍到人脸时优先保持亮屏
+                    faceEnabled && confirmSawFace -> false
+                    // 开了人脸检测且没拍到人脸：符合摄像头无人脸熄屏条件
+                    faceEnabled -> true
+                    else -> brightnessClose
+                }
+            }
+        }
+        controlHandler.removeCallbacks(finishScreenOffConfirm)
+        sampler.stop()
+        if (reschedulePeriodic && enabled && !previewActive && !ipCameraActive && intervalMillis() > 0L) {
+            controlHandler.removeCallbacks(periodicSample)
+            controlHandler.postDelayed(periodicSample, intervalMillis())
+        }
+        callback?.let { deliverConfirmResult(it, result == true) }
+    }
+
+    private fun cancelScreenOffConfirm(result: Boolean) {
+        var callback: ((Boolean) -> Unit)?
+        synchronized(this) {
+            if (!confirmingScreenOff) return
+            confirmingScreenOff = false
+            callback = confirmCallback
+            confirmCallback = null
+        }
+        controlHandler.removeCallbacks(finishScreenOffConfirm)
+        val pendingCallback = callback
+        if (pendingCallback != null) deliverConfirmResult(pendingCallback, result)
+    }
 
     private val periodicSample: Runnable = object : Runnable {
         override fun run() {
@@ -133,6 +239,7 @@ internal class AmbientBrightnessController(
     }
 
     fun syncSettings() {
+        cancelScreenOffConfirm(false)
         enabled = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         if (!faceDetectionEnabled()) {
             controlHandler.removeCallbacks(faceMissingTimeout)
@@ -164,6 +271,8 @@ internal class AmbientBrightnessController(
     }
 
     fun onIpCameraStarting() {
+        // 摄像头马上被 IP 摄像头占用，进行中的熄屏确认无法继续，按环境光原逻辑直接熄屏
+        cancelScreenOffConfirm(true)
         ipCameraActive = true
         controlHandler.removeCallbacks(periodicSample)
         controlHandler.removeCallbacks(stopPeriodicSample)
@@ -195,6 +304,18 @@ internal class AmbientBrightnessController(
             luma < 190 -> 3
             else -> 4
         }
+        if (confirmingScreenOff) {
+            if (candidate == confirmPendingLevel) confirmPendingCount++ else {
+                confirmPendingLevel = candidate
+                confirmPendingCount = 1
+            }
+            if (confirmPendingCount >= 3) {
+                confirmPendingLevel = -1
+                confirmPendingCount = 0
+                confirmSampledLevel = candidate
+            }
+            return
+        }
         if (candidate == level) {
             pendingLevel = -1
             pendingCount = 0
@@ -217,6 +338,7 @@ internal class AmbientBrightnessController(
     }
 
     fun shutdown() {
+        cancelScreenOffConfirm(false)
         enabled = false
         previewActive = false
         controlHandler.removeCallbacksAndMessages(null)
@@ -235,6 +357,10 @@ internal class AmbientBrightnessController(
     @Synchronized
     fun updateFace(detected: Boolean) {
         if (!faceDetectionEnabled()) return
+        if (confirmingScreenOff) {
+            if (detected) confirmSawFace = true
+            return
+        }
         faceDetectionActive = true
 
         val now = SystemClock.elapsedRealtime()
@@ -268,6 +394,7 @@ internal class AmbientBrightnessController(
     }
 
     fun beginLivePreview() {
+        cancelScreenOffConfirm(false)
         previewActive = true
         previewFaceWakeOverride = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_FACE_WAKE)
         lastAppliedLevel = -1

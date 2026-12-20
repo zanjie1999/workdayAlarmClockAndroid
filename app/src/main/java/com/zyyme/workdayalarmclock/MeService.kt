@@ -378,9 +378,11 @@ class MeService : Service() {
         ambientBrightness = AmbientBrightnessController(this) { message ->
             print2LogView(message)
         }
-        lightSensorScreen = LightSensorScreenController(this) { message ->
-            print2LogView(message)
-        }
+        lightSensorScreen = LightSensorScreenController(
+            this,
+            { message -> print2LogView(message) },
+            { onResult -> ambientBrightness.confirmScreenOffByCamera(onResult) }
+        )
         lightSensorScreen.syncSettings()
     }
 
