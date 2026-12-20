@@ -30,7 +30,8 @@ object XiaozhiPlayerCommands {
     private const val MAX_URL_LENGTH = 2048
     private const val MAX_ALARM_TYPES_LENGTH = 64
 
-    /** 校验并归一化；返回 null 表示不认识，不下发 */    fun parse(raw: String?): String? {
+    /** 校验并归一化；返回 null 表示不认识，不下发 */
+    fun parse(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
         val parts = text.split(' ', '\t', '\n', '\r').filter { it.isNotEmpty() }
@@ -72,6 +73,12 @@ object XiaozhiPlayerCommands {
                 if (parts.size < 2) return null
                 val searchKeyword = parts.drop(1).joinToString(" ")
                 if (!isSafeKeyword(searchKeyword)) null else "search $searchKeyword"
+            }
+
+            "wol" -> {
+                if (parts.size < 2) return null
+                val mac = parts.drop(1).joinToString("")
+                if (!isSafeKeyword(mac)) null else "wol $mac"
             }
 
             "alarmadd", "alarmdel" -> {
