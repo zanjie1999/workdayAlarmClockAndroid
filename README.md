@@ -213,6 +213,7 @@ http://设备IP:8880/abc/brightness
 ```
 接口返回纯文本数字 `0`～`4`，例如 `3`。
 
+你还可以设置 定时亮屏 和 定时熄屏 来实现屏幕的定时开关，记得需要授予设备管理员权限才能熄屏  
 
 ### 时钟模式 （智能手表）
 点击控制台顶栏任意非右侧按钮的位置，或者点击常驻的通知，即可开启，或是作为双击电源键打开的相机来打开，勾选 时钟模式 可以默认启动到时钟模式  
@@ -372,7 +373,9 @@ run
 ```
 adb shell settings put global wifi_suspend_optimizations_enabled 0
 ```
-请安装app-x86的apk  
+修复麦克风请看 https://zyyme.com/fix-dingdong-play-mic.html  
+
+请安装app-x86的apk，第一次安装如果没有adb，可以u盘启动Linux，放到系统分区的/system/app中  
 关闭了一些硬件加速避免频繁更新布局导致Intel的GPU驱动崩溃  
 勿扰模式的按键：  
 短按播放/暂停  
