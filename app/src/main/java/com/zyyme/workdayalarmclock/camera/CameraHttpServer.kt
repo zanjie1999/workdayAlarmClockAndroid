@@ -1568,8 +1568,9 @@ internal class CameraHttpServer(
         output.write(muxer.initializationSegment())
         output.flush()
 
+        // 不补发队列里积压的历史帧：新客户端从连上之后的第一个关键帧开始，否则播放器要一直追赶落后的时间。
         pipeline.requestKeyFrame()
-        var sequence = 0L
+        var sequence = pipeline.latestSequence()
         var started = false
         while (running.get() && !socket.isClosed) {
             val packet = pipeline.awaitPacket(sequence) ?: break

@@ -61,6 +61,9 @@ internal interface CameraStreamPipeline {
     fun awaitPacket(afterSequence: Long): CameraStreamPacket?
     fun awaitAvcConfig(timeoutMillis: Long): AvcStreamConfig? = null
     fun requestKeyFrame() = Unit
+
+    /** 队列里最新一帧的序号；队列还空着时为 0。 */
+    fun latestSequence(): Long = 0L
 }
 
 internal class CameraFrameHub(
@@ -104,6 +107,12 @@ internal class CameraFrameHub(
                 }
             }
             return null
+        }
+    }
+
+    fun latestSequence(): Long {
+        synchronized(monitor) {
+            return sequence
         }
     }
 

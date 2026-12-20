@@ -800,6 +800,8 @@ internal class AvcCameraPipeline(
         return frameHub.awaitNext(afterSequence)
     }
 
+    override fun latestSequence(): Long = frameHub.latestSequence()
+
     override fun awaitAvcConfig(timeoutMillis: Long): AvcStreamConfig? {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         synchronized(codecConfigMonitor) {
