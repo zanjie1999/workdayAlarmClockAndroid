@@ -69,7 +69,7 @@ macOS直接用上位机 [loopbackPost-mac](https://github.com/zanjie1999/loopbac
 ffmpeg -f dshow -i audio="立体声混音 (Realtek High Definition Audio)" -acodec pcm_s16le -ar 44100 -ac 2 -f s16le - | curl.exe -T - "http://192.168.1.147:8880/aplay?rate=44100&channels=2"
 ```
 
-### WoMic麦克风
+### 作为电脑麦克风（WoMic麦克风）
 兼容WoMic的电脑端，但可以提供更好的音质，并且能与小智AI语音唤醒共用麦克风  
 在菜单中中勾选“WoMic麦克风”即可开启，然后直接用电脑端端Wo Mic Client连接即可，连接后会有“嘟”的提示音  
 
