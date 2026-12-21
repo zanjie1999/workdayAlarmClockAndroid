@@ -3038,7 +3038,7 @@ class MeService : Service() {
     }
 
     private fun fetchNeteaseLyric(songId: String): List<LyricLine> {
-        val json = JSONObject(httpGetText("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId"))
+        val json = JSONObject(httpGetText("https://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId"))
         if (json.optBoolean("pureMusic")) return emptyList()
         val original = parseLyric(json.optJSONObject("lrc")?.optString("lyric").orEmpty())
         val translated = parseLyric(json.optJSONObject("tlyric")?.optString("lyric").orEmpty())
