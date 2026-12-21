@@ -30,6 +30,10 @@ object XiaozhiChime {
     /** 相对满量程的幅度 */
     private const val AMPLITUDE = 0.35
 
+    /** WO Mic 电脑端连上后的「嘟」 */
+    private const val WOMIC_HZ = 900.0
+    private const val WOMIC_MS = 300
+
     /** 播完到 release 之间多留的余量，留出 HAL 的排空时间 */
     private const val RELEASE_MARGIN_MS = 150L
 
@@ -38,9 +42,18 @@ object XiaozhiChime {
     private var current: AudioTrack? = null
     private var releaseTask: Runnable? = null
 
-    /** 同步创建 AudioTrack：只阻塞调用线程 20~40ms，比再起一个线程便宜 */
+    /** 唤醒提示音「咚叮」 */
     fun play(context: Context?, log: (String) -> Unit = {}) {
-        val pcm = buildPcm()
+        playPcm(context, buildPcm(), log)
+    }
+
+    /** WO Mic 电脑端连接成功提示音「嘟」 */
+    fun playWomicConnected(context: Context?, log: (String) -> Unit = {}) {
+        playPcm(context, buildSingleTone(WOMIC_HZ, WOMIC_MS), log)
+    }
+
+    /** 同步创建 AudioTrack：只阻塞调用线程 20~40ms，比再起一个线程便宜 */
+    private fun playPcm(context: Context?, pcm: ShortArray, log: (String) -> Unit) {
         val durationMs = pcm.size * 1000L / RATE
         releaseCurrent()
         val minBuffer = try {
@@ -142,6 +155,13 @@ object XiaozhiChime {
         val out = ShortArray(first + gap + second)
         fillTone(out, 0, first, FIRST_HZ)
         fillTone(out, first + gap, second, SECOND_HZ)
+        return out
+    }
+
+    private fun buildSingleTone(hz: Double, ms: Int): ShortArray {
+        val count = ms * RATE / 1000
+        val out = ShortArray(count)
+        fillTone(out, 0, count, hz)
         return out
     }
 

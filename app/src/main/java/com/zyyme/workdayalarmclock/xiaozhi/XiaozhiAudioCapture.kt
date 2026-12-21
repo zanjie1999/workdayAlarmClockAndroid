@@ -5,6 +5,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
+import com.zyyme.workdayalarmclock.womic.WomicMicServer
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,7 +45,12 @@ class XiaozhiAudioCapture(
      * 唤醒使用的 PCM 扇出。**跑在采集线程上**，实现方只能做拷贝+入队，
      * 任何耗时操作都会让 AudioRecord 溢出丢帧。
      */
-    private val onPcm: ((ShortArray, Int) -> Unit)? = null
+    private val onPcm: ((ShortArray, Int) -> Unit)? = null,
+    /**
+     * 是否把采集到的 PCM 同步扇给 WO Mic 服务（小智自己的采集器为 true）。
+     * WO Mic 的兜底采集器传 false，自己用 [onPcm] 接回调，免得被当成小智采集计入仲裁。
+     */
+    private val reportPcmToWomic: Boolean = true
 ) {
 
     /**
@@ -90,6 +96,9 @@ class XiaozhiAudioCapture(
 
     @Volatile
     private var recording = false
+
+    /** 已向 WO Mic 报过「采集开始」，结束时负责配对报「采集结束」 */
+    private var womicNotified = false
 
     // ---- 诊断统计：采集线程写这两个，编码线程只读（volatile 保证不被撕裂） ----
     @Volatile
@@ -170,6 +179,10 @@ class XiaozhiAudioCapture(
             return false
         }
         recording = true
+        if (reportPcmToWomic) {
+            womicNotified = true
+            WomicMicServer.onXiaozhiCaptureStarted()
+        }
         if (encode) {
             // 编码器整个实例生命周期只建一个：摘下/挂回只动编码线程，不碰它，
             // 免得「线程还卡在 ws.send 上、编码器已经被 release」这种竞态
@@ -317,8 +330,9 @@ class XiaozhiAudioCapture(
                 // 在采集线程原地处理一遍，两边看到的就是同一份「降噪 + 增益后」的音频
                 processInPlace(readBuffer, read)
                 appendPreroll(readBuffer, read)
-                // 唤醒监听：只转发引用，拷贝在接收方自己做
+                // 语音唤醒直接用这份；WO Mic 服务旁路拷贝一份，互不影响
                 onPcm?.invoke(readBuffer, read)
+                if (reportPcmToWomic) WomicMicServer.onXiaozhiPcm(readBuffer, read)
                 // 这里只做搬运，编码和发网络都在另一个线程，慢死也卡不住录音。
                 // 待机监听那个实例没建编码器，就别白拷贝了。
                 if (encoder != null) enqueueSegment(readBuffer, read)
@@ -473,6 +487,10 @@ class XiaozhiAudioCapture(
         record = null
         encoder?.release()
         encoder = null
+        if (womicNotified) {
+            womicNotified = false
+            WomicMicServer.onXiaozhiCaptureEnded()
+        }
     }
 
     private fun appendPreroll(samples: ShortArray, length: Int) {

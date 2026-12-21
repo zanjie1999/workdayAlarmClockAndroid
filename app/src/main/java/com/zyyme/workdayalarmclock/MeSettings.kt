@@ -150,6 +150,8 @@ object MeSettings {
     const val KEY_XIAOZHI_WAKE_THRESHOLD = "xiaozhi_wake_threshold"
     // 待机监听唤醒词时降噪
     const val KEY_XIAOZHI_WAKE_DENOISE = "xiaozhi_wake_denoise"
+    // WoMic麦克风（兼容 WO Mic 官方电脑客户端的手机端服务）
+    const val KEY_WOMIC_MIC = "womic_mic"
 
     // 开机启动应用列表，实际存在 app_list 里，值是逗号分隔的包名
     const val VIRTUAL_KEY_STARTUP_APPS = "startup_apps"
@@ -174,7 +176,8 @@ object MeSettings {
         KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
-        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE
+        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE,
+        KEY_WOMIC_MIC
     )
 
     private val INT_KEYS = setOf(
@@ -675,4 +678,11 @@ object MeSettings {
 
     fun setXiaozhiWakeDenoise(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_XIAOZHI_WAKE_DENOISE, enabled)
+
+    /** WoMic麦克风：开=在后台起 WO Mic 兼容服务，等官方电脑客户端来连（默认关） */
+    fun isWomicMicEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WOMIC_MIC, false)
+
+    fun setWomicMicEnabled(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_WOMIC_MIC, enabled)
 }

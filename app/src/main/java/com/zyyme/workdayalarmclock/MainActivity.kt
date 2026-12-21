@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_CHECK_UPDATE = 16
         private const val CONFIG_XIAOZHI = 17
         private const val CONFIG_KEY_BINDING = 18
+        private const val TOGGLE_WOMIC_MIC = 21
 
         private const val OPEN_HELP = 19
         private const val OPEN_PLAYLIST = 20
@@ -80,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
         private const val REQUEST_XIAOZHI_PERMISSIONS = 104
         private const val REQUEST_XIAOZHI_CAMERA_PERMISSION = 105
+        private const val REQUEST_WOMIC_MIC_PERMISSION = 106
         private const val LOG_REFRESH_DELAY_MILLIS = 250L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
     }
@@ -98,6 +100,8 @@ class MainActivity : AppCompatActivity() {
     private var openAmbientDialogAfterPermission = false
     /** 等麦克风权限的开关，授权回来后自动置为开 */
     private var pendingXiaozhiEnableSwitch: Switch? = null
+    /** 等麦克风权限的 WoMic麦克风 开关 */
+    private var pendingWomicMicEnable = false
     /** 等摄像头权限的「允许拍照」开关，授权回来后自动置为开 */
     private var pendingXiaozhiPhotoSwitch: Switch? = null
     private var dpadPassthrough = false
@@ -378,6 +382,8 @@ class MainActivity : AppCompatActivity() {
             isHomeLauncherEnabled()
         popupMenu.menu.findItem(CONFIG_XIAOZHI)?.isChecked =
             MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
+        popupMenu.menu.findItem(TOGGLE_WOMIC_MIC)?.isChecked =
+            MeSettings.isWomicMicEnabled(this)
         popupMenu.show()    }
 
     private fun getOrCreateSettingsMenu(anchor: ImageView): PopupMenu {
@@ -408,17 +414,20 @@ class MainActivity : AppCompatActivity() {
         popupMenu.menu.add(Menu.NONE, TOGGLE_COMPUTER_SPEAKER, MENU_SETTING_START + settingsMenuItems.size + 4, "作为电脑音箱").apply {
             isCheckable = true
         }
-        popupMenu.menu.add(Menu.NONE, TOGGLE_CAMERA_SERVER, MENU_SETTING_START + settingsMenuItems.size + 5, "IP摄像头").apply {
+        popupMenu.menu.add(Menu.NONE, TOGGLE_WOMIC_MIC, MENU_SETTING_START + settingsMenuItems.size + 5, "WoMic麦克风").apply {
             isCheckable = true
         }
-        popupMenu.menu.add(Menu.NONE, EDIT_CAMERA_PASSWORD, MENU_SETTING_START + settingsMenuItems.size + 6, "摄像头密码")
-        popupMenu.menu.add(Menu.NONE, CONFIG_CAMERA_AUTO_BRIGHTNESS, MENU_SETTING_START + settingsMenuItems.size + 7, "摄像头自动亮度").apply {
+        popupMenu.menu.add(Menu.NONE, TOGGLE_CAMERA_SERVER, MENU_SETTING_START + settingsMenuItems.size + 6, "IP摄像头").apply {
             isCheckable = true
         }
-        popupMenu.menu.add(Menu.NONE, CONFIG_XIAOZHI, MENU_SETTING_START + settingsMenuItems.size + 8, "小智AI").apply {
+        popupMenu.menu.add(Menu.NONE, EDIT_CAMERA_PASSWORD, MENU_SETTING_START + settingsMenuItems.size + 7, "摄像头密码")
+        popupMenu.menu.add(Menu.NONE, CONFIG_CAMERA_AUTO_BRIGHTNESS, MENU_SETTING_START + settingsMenuItems.size + 8, "摄像头自动亮度").apply {
             isCheckable = true
         }
-        popupMenu.menu.add(Menu.NONE, OPEN_DEVELOPER_OPTIONS, MENU_SETTING_START + settingsMenuItems.size + 9, "开发者选项")
+        popupMenu.menu.add(Menu.NONE, CONFIG_XIAOZHI, MENU_SETTING_START + settingsMenuItems.size + 9, "小智AI").apply {
+            isCheckable = true
+        }
+        popupMenu.menu.add(Menu.NONE, OPEN_DEVELOPER_OPTIONS, MENU_SETTING_START + settingsMenuItems.size + 10, "开发者选项")
 
         popupMenu.setOnMenuItemClickListener { menuItem ->
             if (menuItem.itemId == MENU_EXIT) {
@@ -487,6 +496,19 @@ class MainActivity : AppCompatActivity() {
                 // 勾选只是回显，点一下打开设置弹窗，不直接切换开关
                 menuItem.isChecked = MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
                 showXiaozhiSettingsDialog()
+                return@setOnMenuItemClickListener true
+            } else if (menuItem.itemId == TOGGLE_WOMIC_MIC) {
+                val enable = !menuItem.isChecked
+                if (enable && !hasRecordAudioPermission()) {
+                    pendingWomicMicEnable = true
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQUEST_WOMIC_MIC_PERMISSION
+                    )
+                } else {
+                    applyWomicMicEnabled(enable)
+                }
                 return@setOnMenuItemClickListener true
             }
 
@@ -675,6 +697,13 @@ class MainActivity : AppCompatActivity() {
         MeService.me?.syncXiaozhiSetting()
         XiaozhiAssistant.reloadConfig()
         settingsPopupMenu?.menu?.findItem(CONFIG_XIAOZHI)?.isChecked = enabled
+    }
+
+    /** WoMic麦克风开关：落盘并让服务同步启停 WO Mic 兼容服务 */
+    private fun applyWomicMicEnabled(enabled: Boolean) {
+        MeSettings.setWomicMicEnabled(this, enabled)
+        settingsPopupMenu?.menu?.findItem(TOGGLE_WOMIC_MIC)?.isChecked = enabled
+        MeService.me?.syncWomicMicSetting()
     }
 
     private fun hasRecordAudioPermission(): Boolean =
@@ -1123,6 +1152,20 @@ class MainActivity : AppCompatActivity() {
             }
             if (!granted) {
                 Toast.makeText(this, "麦克风权限未授权，小智无法使用", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (requestCode == REQUEST_WOMIC_MIC_PERMISSION) {
+            val granted = hasRecordAudioPermission()
+            val pending = pendingWomicMicEnable
+            pendingWomicMicEnable = false
+            if (pending) {
+                if (granted) {
+                    applyWomicMicEnabled(true)
+                } else {
+                    settingsPopupMenu?.menu?.findItem(TOGGLE_WOMIC_MIC)?.isChecked = false
+                    Toast.makeText(this, "麦克风权限未授权，WoMic麦克风无法使用", Toast.LENGTH_LONG).show()
+                }
             }
             return
         }

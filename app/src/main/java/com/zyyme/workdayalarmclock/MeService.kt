@@ -43,6 +43,7 @@ import com.zyyme.workdayalarmclock.camera.CameraStreamKey
 import com.zyyme.workdayalarmclock.camera.FramebufferFrameRenderer
 import com.zyyme.workdayalarmclock.camera.MjpegCameraPipeline
 import com.zyyme.workdayalarmclock.camera.CameraHttpServer
+import com.zyyme.workdayalarmclock.womic.WomicMicServer
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
@@ -514,6 +515,7 @@ class MeService : Service() {
         ScreenTimer.sync(applicationContext)
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
         syncCameraServerSetting()
+        syncWomicMicSetting()
         // 小智模块只需要上下文 + 宿主回调，放在"可能提前 return"之前接上
         XiaozhiAssistant.attach(this, buildXiaozhiHost())
 
@@ -938,6 +940,22 @@ class MeService : Service() {
     fun syncXiaozhiSetting() {
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
         XiaozhiAssistant.reloadConfig()
+    }
+
+    /** 设置页改动 WoMic麦克风 开关 / 服务启动时：按开关起停 WO Mic 兼容服务 */
+    fun syncWomicMicSetting() {
+        if (MeSettings.isWomicMicEnabled(this) && !hasAudioPermission()) {
+            MeSettings.setWomicMicEnabled(this, false)
+            print2LogView("麦克风权限未授权，WoMic麦克风未启动")
+        }
+        updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
+        if (MeSettings.isWomicMicEnabled(this)) {
+            WomicMicServer.start(applicationContext, WomicMicServer.DEFAULT_PORT) { message ->
+                print2LogView(message)
+            }
+        } else {
+            WomicMicServer.stop()
+        }
     }
 
     private fun buildXiaozhiHost(): XiaozhiHost = object : XiaozhiHost {
@@ -1495,6 +1513,7 @@ class MeService : Service() {
     private fun microphoneFeaturesEnabled(): Boolean {
         if (!hasAudioPermission()) return false
         if (MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)) return true
+        if (MeSettings.isWomicMicEnabled(this)) return true
         return MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)
     }
 
@@ -1544,6 +1563,7 @@ class MeService : Service() {
     }
 
     override fun onDestroy() {
+        WomicMicServer.stop()
         XiaozhiAssistant.shutdown()
         stopMediaTrackLongPress()
         stopMediaPlayLongPress()

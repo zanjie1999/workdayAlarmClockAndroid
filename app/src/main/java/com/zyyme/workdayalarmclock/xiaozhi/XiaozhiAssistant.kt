@@ -17,6 +17,7 @@ import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.MeYsLed
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
+import com.zyyme.workdayalarmclock.womic.WomicMicServer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -1051,8 +1052,10 @@ object XiaozhiAssistant {
      */
     fun lendIdleMicForAac() {
         post {
-            if (idleCapture == null) return@post
+            // 不管待机监听在不在，/aac 要用麦就把麦克风标记为外借，WO Mic 兜底采集也得让出来
             micLent = true
+            WomicMicServer.yieldMicForXiaozhiCapture()
+            if (idleCapture == null) return@post
             stopIdleListening(releaseEngine = false)
             log("麦克风借给 /aac 推流")
         }
@@ -1067,12 +1070,19 @@ object XiaozhiAssistant {
             if (!micLent) return@post
             micLent = false
             applyIdleListening()
+            WomicMicServer.resumeFallbackAfterExternalCapture()
             log("麦克风从 /aac 收回")
         }
     }
 
+    /** 麦克风是不是正借给 `/aac`（WO Mic 兜底采集判断要不要等一等） */
+    @JvmStatic
+    fun isMicLentForAac(): Boolean = micLent
+
     private fun startIdleListening() {
         val ctx = appContext ?: return
+        // 待机监听要开麦：先让 WO Mic 的兜底采集让出麦克风
+        WomicMicServer.yieldMicForXiaozhiCapture()
         if (!hasRecordPermission(ctx)) {
             log("语音唤醒：没有麦克风权限")
             // 待机起不来就没有接手的人了，会话留下的通话链路不能一直挂着
@@ -1245,6 +1255,8 @@ object XiaozhiAssistant {
             log("恢复上行")
             return
         }
+        // 会话要新开 AudioRecord：WO Mic 的兜底采集先让出麦克风
+        WomicMicServer.yieldMicForXiaozhiCapture()
         host?.ensureForegroundMicType()
         host?.claimMicrophone()
         // 提示音要在切通话链路之前挂上监听：SCO 连上之后再响，否则会被切链路掐掉

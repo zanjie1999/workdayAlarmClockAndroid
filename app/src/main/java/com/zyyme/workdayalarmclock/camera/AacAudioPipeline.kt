@@ -35,7 +35,7 @@ internal class AacAudioPipeline(
 ) {
     companion object {
         //叮咚Play的麦克风HAL只会输出16kHz单声道PCM，不管你设置成什么
-        private val SAMPLE_RATE = if (Build.MANUFACTURER + Build.MODEL == "Intelcht_mrd") 16_000 else 44_100
+        private val SAMPLE_RATE = if (Build.MANUFACTURER + Build.MODEL == "Intelcht_mrd") 16_000 else 48_000
         private const val CHANNEL_COUNT = 1
         private const val BIT_RATE = 64_000
         private const val AAC_SAMPLES_PER_FRAME = 1_024
