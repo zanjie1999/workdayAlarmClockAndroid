@@ -1,7 +1,6 @@
 package com.zyyme.workdayalarmclock.xiaozhi
 
 import io.github.jaredmdobson.concentus.OpusApplication
-import io.github.jaredmdobson.concentus.OpusBandwidth
 import io.github.jaredmdobson.concentus.OpusDecoder
 import io.github.jaredmdobson.concentus.OpusEncoder
 
@@ -18,10 +17,8 @@ object ConcentusOpusCodec {
         sampleRate: Int = XiaozhiProtocol.UPLOAD_SAMPLE_RATE,
         channels: Int = XiaozhiProtocol.UPLOAD_CHANNELS,
         bitrate: Int = 16000,
-        complexity: Int = 5,
-        /** 强制 Opus 全带（FB，约 20kHz）：仅 48k 输入有效，16k 输入会被 libopus 夹回 WB */
-        forceFullband: Boolean = false
-    ): OpusEncoderApi = ConcentusEncoder(sampleRate, channels, bitrate, complexity, forceFullband)
+        complexity: Int = 5
+    ): OpusEncoderApi = ConcentusEncoder(sampleRate, channels, bitrate, complexity)
 
     fun createDecoder(
         sampleRate: Int = XiaozhiProtocol.DEFAULT_DOWNLOAD_SAMPLE_RATE,
@@ -32,8 +29,7 @@ object ConcentusOpusCodec {
         sampleRate: Int,
         channels: Int,
         bitrate: Int,
-        complexity: Int,
-        forceFullband: Boolean
+        complexity: Int
     ) : OpusEncoderApi {
 
         private val encoder = OpusEncoder(sampleRate, channels, OpusApplication.OPUS_APPLICATION_VOIP)
@@ -44,10 +40,6 @@ object ConcentusOpusCodec {
                 encoder.setBitrate(bitrate)
                 encoder.setComplexity(complexity)
                 encoder.setUseVBR(true)
-                if (forceFullband) {
-                    encoder.setMaxBandwidth(OpusBandwidth.OPUS_BANDWIDTH_FULLBAND)
-                    encoder.setBandwidth(OpusBandwidth.OPUS_BANDWIDTH_FULLBAND)
-                }
             } catch (ignored: Throwable) {
             }
         }

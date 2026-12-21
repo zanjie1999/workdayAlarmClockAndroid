@@ -69,6 +69,10 @@ macOS直接用上位机 [loopbackPost-mac](https://github.com/zanjie1999/loopbac
 ffmpeg -f dshow -i audio="立体声混音 (Realtek High Definition Audio)" -acodec pcm_s16le -ar 44100 -ac 2 -f s16le - | curl.exe -T - "http://192.168.1.147:8880/aplay?rate=44100&channels=2"
 ```
 
+### WoMic麦克风
+兼容WoMic的电脑端，但可以提供更好的音质，并且能与小智AI语音唤醒共用麦克风  
+在菜单中中勾选“WoMic麦克风”即可开启，然后直接用电脑端端Wo Mic Client连接即可，连接后会有“嘟”的提示音  
+
 ### 作为电脑显示器
 关于这个功能，如果你只是想串流当个副屏什么的，我推荐你去用群共享里的 咩Moonlight ，因为它我做了专门的优化，MTK延迟比官方低，支持到Android4，并且有自动连接和触摸输入等奇奇怪怪的功能  
 

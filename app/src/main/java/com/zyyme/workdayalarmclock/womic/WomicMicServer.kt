@@ -9,6 +9,7 @@ import android.os.Process
 import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.xiaozhi.ConcentusOpusCodec
+import com.zyyme.workdayalarmclock.xiaozhi.OpusEncoderApi
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiChime
 import java.io.BufferedInputStream
@@ -43,10 +44,9 @@ import java.util.concurrent.locks.LockSupport
  * - 小智要开麦前先调 [yieldMicForXiaozhiCapture] 把兜底麦让出来，小智采集结束后自动接回。
  *
  * 采样率 / Opus 带宽：
- * - 小智采集被旁路时是它自己的 16kHz PCM，兜底采集是 48kHz（叮咚Play 麦克风只能 16k，走 16k 兜底）；
- * - 所有 WO Mic 输出统一重采样到 48kHz 并用 Opus 48k 编码，强制 FULLBAND（TOC 全带，约 20kHz 上限）；
- * - 注意 16k 来源（小智旁路 / 叮咚Play 兜底）只是把采样率升到 48k，原始 8k 以上的内容补不出来；
- *   真正 8k~20k 的内容只有普通设备 48k 兜底采集时才有。
+ * - 小智采集被旁路时是它自己的 16kHz PCM，直接按 16k Opus 编码（8kHz 带宽）；
+ * - 兜底采集默认 48kHz，直接按 48k Opus 编码（叮咚Play 麦克风只能 16k，走 16k 兜底）；
+ * - 流中途切换源就换对应编码器，seq/时间戳连续，PC 端 Opus 解码器可无缝切带宽。
  *
  * 发送节拍自适应：
  * - 采集本身匀速 20ms 一帧时，确认后直接「收到就发」，不加预缓冲、不加人工延迟；
@@ -56,11 +56,12 @@ object WomicMicServer {
 
     const val DEFAULT_PORT = 8125
 
-    /** 小智采集旁路：16kHz，20ms = 320 样本（进队前 3 倍插值升到 48k） */
+    /** 小智采集旁路：16kHz，20ms = 320 样本，按 16k Opus 编码 */
     private const val TAP_RATE = 16000
     private const val TAP_FRAME_SAMPLES = 320
+    private const val TAP_BITRATE = 24000
 
-    /** 兜底采集：48kHz，20ms = 960 样本；所有输出统一按 48k Opus 全带编码 */
+    /** 兜底采集：48kHz，20ms = 960 样本，按 48k Opus 编码 */
     private const val FALLBACK_RATE = 48000
     private const val FALLBACK_FRAME_SAMPLES = 960
     private const val FALLBACK_BITRATE = 48000
@@ -457,14 +458,9 @@ object WomicMicServer {
 
     private fun senderLoop(gen: Int) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        // 统一 48k + 强制 FULLBAND：16k 来源进队前已经插值成 48k，这里只保留一个 48k 编码器
-        val encoder = ConcentusOpusCodec.createEncoder(
-            sampleRate = FALLBACK_RATE,
-            channels = 1,
-            bitrate = FALLBACK_BITRATE,
-            complexity = OPUS_COMPLEXITY,
-            forceFullband = true
-        )
+        // 16k 帧用 16k 编码器、48k 帧用 48k 编码器，不重采样、不强制带宽，交给 Opus 按输入采样率自动选
+        var encoder16: OpusEncoderApi? = null
+        var encoder48: OpusEncoderApi? = null
         var seq = 0
         var tsMs = 0
         var sendWarned = false
@@ -475,6 +471,21 @@ object WomicMicServer {
         try {
             fun emit(frame: PcmFrame) {
                 val samples = frame.samples
+                val encoder = if (frame.sampleRate == FALLBACK_RATE) {
+                    encoder48 ?: ConcentusOpusCodec.createEncoder(
+                        sampleRate = FALLBACK_RATE,
+                        channels = 1,
+                        bitrate = FALLBACK_BITRATE,
+                        complexity = OPUS_COMPLEXITY
+                    ).also { encoder48 = it }
+                } else {
+                    encoder16 ?: ConcentusOpusCodec.createEncoder(
+                        sampleRate = TAP_RATE,
+                        channels = 1,
+                        bitrate = TAP_BITRATE,
+                        complexity = OPUS_COMPLEXITY
+                    ).also { encoder16 = it }
+                }
                 val opus = encoder.encode(samples, 0, samples.size)
                 if (opus != null && opus.isNotEmpty()) {
                     if (sendAudioPacket(gen, opus, seq, tsMs)) {
@@ -579,7 +590,8 @@ object WomicMicServer {
                 if (checkHeartbeat(gen)) return
             }
         } finally {
-            encoder.release()
+            encoder16?.release()
+            encoder48?.release()
         }
     }
 
@@ -672,16 +684,10 @@ object WomicMicServer {
                 carryLen += take
                 if (carryLen == srcFrameSamples) {
                     carryLen = 0
-                    // 16k 来源（小智旁路 / 叮咚Play 兜底）3 倍线性插值升到 48k，统一走 48k 全带编码
-                    val frame = if (sampleRate == FALLBACK_RATE) {
-                        ShortArray(FALLBACK_FRAME_SAMPLES).also {
-                            System.arraycopy(carry, 0, it, 0, FALLBACK_FRAME_SAMPLES)
-                        }
-                    } else {
-                        upsample3x(carry)
-                    }
-                    noteFrameArrivalLocked(FALLBACK_RATE, System.nanoTime())
-                    val pcmFrame = PcmFrame(frame, FALLBACK_RATE)
+                    val frame = ShortArray(srcFrameSamples)
+                    System.arraycopy(carry, 0, frame, 0, srcFrameSamples)
+                    noteFrameArrivalLocked(sampleRate, System.nanoTime())
+                    val pcmFrame = PcmFrame(frame, sampleRate)
                     if (!pcmQueue.offer(pcmFrame)) {
                         pcmQueue.poll()
                         pcmQueue.offer(pcmFrame)
@@ -689,21 +695,6 @@ object WomicMicServer {
                 }
             }
         }
-    }
-
-    /** 16k 20ms（320 样本）-> 48k 20ms（960 样本），线性插值，只为统一输出采样率/Opus 档位 */
-    private fun upsample3x(input: ShortArray): ShortArray {
-        val n = TAP_FRAME_SAMPLES
-        val out = ShortArray(FALLBACK_FRAME_SAMPLES)
-        for (i in 0 until n) {
-            val a = input[i].toInt()
-            val b = if (i + 1 < n) input[i + 1].toInt() else a
-            val o = i * 3
-            out[o] = a.toShort()
-            out[o + 1] = ((a * 2 + b) / 3).toShort()
-            out[o + 2] = ((a + b * 2) / 3).toShort()
-        }
-        return out
     }
 
     /** 清空发送队列和拼帧残余（调用方已持有 protoLock） */
