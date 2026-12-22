@@ -1,5 +1,8 @@
 package com.zyyme.workdayalarmclock.womic
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.media.AudioManager
 import android.os.Build
@@ -14,7 +17,9 @@ import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiChime
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import java.io.BufferedInputStream
+import java.io.Closeable
 import java.io.DataInputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -22,6 +27,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
@@ -57,6 +63,37 @@ import java.util.concurrent.locks.LockSupport
 object WomicMicServer {
 
     const val DEFAULT_PORT = 8125
+
+    /** 与 WO Mic 官方手机端蓝牙 RFCOMM 服务保持一致 */
+    private const val BLUETOOTH_SERVICE_NAME = "WO Mic"
+    private const val BLUETOOTH_UUID = "40F1F754-0B2F-4FCE-8B63-7C94A806A121"
+
+    /** TCP Socket / 蓝牙 RFCOMM Socket 的统一抽象：控制帧与音频帧共用一条流 */
+    private class ClientConnection(
+        val input: InputStream,
+        val output: OutputStream,
+        val ip: InetAddress?,
+        val isBluetooth: Boolean,
+        private val closeable: Closeable
+    ) : Closeable by closeable {
+        companion object {
+            fun fromSocket(socket: Socket) = ClientConnection(
+                input = socket.getInputStream(),
+                output = socket.getOutputStream(),
+                ip = socket.inetAddress,
+                isBluetooth = false,
+                closeable = socket
+            )
+
+            fun fromBluetooth(socket: BluetoothSocket) = ClientConnection(
+                input = socket.inputStream,
+                output = socket.outputStream,
+                ip = null,
+                isBluetooth = true,
+                closeable = socket
+            )
+        }
+    }
 
     /** 小智采集旁路：16kHz，20ms = 320 样本，按 16k Opus 编码 */
     private const val TAP_RATE = 16000
@@ -116,7 +153,15 @@ object WomicMicServer {
     // ---- TCP 服务 ----
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
-    private var clientSocket: Socket? = null
+
+    // ---- 蓝牙 RFCOMM 服务 ----
+    @Volatile
+    private var bluetoothEnabled = false
+    private var bluetoothServerSocket: BluetoothServerSocket? = null
+    private var bluetoothAcceptThread: Thread? = null
+
+    /** 当前客户端（TCP 或蓝牙），protoLock 保护 */
+    private var clientConnection: ClientConnection? = null
 
     // ---- 当前客户端会话状态（protoLock 保护） ----
     @Volatile
@@ -155,15 +200,26 @@ object WomicMicServer {
 
     // ---------------------------------------------------------------- 启停
 
-    fun start(context: Context, port: Int = DEFAULT_PORT, log: (String) -> Unit = {}) {
-        synchronized(protoLock) {
-            if (running) {
-                logSink = log
-                return
-            }
-            appContext = context.applicationContext
+    fun start(
+        context: Context,
+        port: Int = DEFAULT_PORT,
+        bluetooth: Boolean = false,
+        log: (String) -> Unit = {}
+    ) {
+        val alreadyRunning = synchronized(protoLock) {
             logSink = log
-            running = true
+            if (running) {
+                true
+            } else {
+                appContext = context.applicationContext
+                running = true
+                bluetoothEnabled = bluetooth
+                false
+            }
+        }
+        if (alreadyRunning) {
+            setBluetoothEnabled(bluetooth)
+            return
         }
         val thread = HandlerThread("womic-ctrl").apply { start() }
         ctrlThread = thread
@@ -173,7 +229,7 @@ object WomicMicServer {
             server.reuseAddress = true
             server.bind(InetSocketAddress(port))
             synchronized(protoLock) { serverSocket = server }
-            log("WoMic：请用WoMic官方的电脑客户端Wi-Fi模式连接左上角IP，端口$port")
+            log("WoMic：请用WoMic官方的电脑客户端USB或Wi-Fi模式连接左上角IP，端口$port")
             acceptThread = Thread({ acceptLoop(server) }, "womic-accept").apply {
                 isDaemon = true
                 start()
@@ -181,25 +237,127 @@ object WomicMicServer {
         } catch (e: Exception) {
             log("WoMic麦克风服务启动失败：${e.message}")
             stop()
+            return
+        }
+        if (bluetooth) startBluetooth()
+    }
+
+    /** 蓝牙连接服务开关变化时动态启停 RFCOMM 监听，不影响 TCP 8125 */
+    fun setBluetoothEnabled(enabled: Boolean) {
+        val changed = synchronized(protoLock) {
+            if (!running || bluetoothEnabled == enabled) return
+            bluetoothEnabled = enabled
+            true
+        }
+        if (changed) {
+            if (enabled) startBluetooth() else stopBluetooth()
+        }
+    }
+
+    private fun startBluetooth() {
+        val adapter = try {
+            BluetoothAdapter.getDefaultAdapter()
+        } catch (e: Exception) {
+            log("WoMic：蓝牙不可用 ${e.message}")
+            return
+        }
+        if (adapter == null || !adapter.isEnabled) {
+            log("WoMic：蓝牙未开启，蓝牙连接服务未启动")
+            return
+        }
+        val server = try {
+            adapter.listenUsingRfcommWithServiceRecord(
+                BLUETOOTH_SERVICE_NAME,
+                UUID.fromString(BLUETOOTH_UUID)
+            )
+        } catch (e: Exception) {
+            log("WoMic：蓝牙 RFCOMM 监听启动失败 ${e.message}")
+            return
+        }
+        synchronized(protoLock) {
+            if (!running || !bluetoothEnabled) {
+                closeQuietly(server)
+                return
+            }
+            bluetoothServerSocket = server
+        }
+        log("WoMic：蓝牙连接服务已启动，如果找不到设备请重新配对一次蓝牙并重启一次电脑端")
+        bluetoothAcceptThread = Thread({
+            while (running && bluetoothEnabled) {
+                val socket = try {
+                    server.accept()
+                } catch (e: Exception) {
+                    break
+                }
+                if (!running || !bluetoothEnabled) {
+                    closeQuietly(socket)
+                    break
+                }
+                val connection = try {
+                    ClientConnection.fromBluetooth(socket)
+                } catch (e: Exception) {
+                    log("WoMic：蓝牙连接打开流失败 ${e.message}")
+                    closeQuietly(socket)
+                    continue
+                }
+                attachClient(connection)
+            }
+        }, "womic-bt-accept").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopBluetooth() {
+        val server = synchronized(protoLock) {
+            val current = bluetoothServerSocket
+            bluetoothServerSocket = null
+            current
+        }
+        closeQuietly(server)
+        bluetoothAcceptThread = null
+        val btClient = synchronized(protoLock) {
+            val current = clientConnection
+            if (current != null && current.isBluetooth) {
+                clientConnection = null
+                streaming = false
+                streamGen++
+                resetPcmBuffer()
+                clientIp = null
+                clientUdpPort = 0
+                current
+            } else {
+                null
+            }
+        }
+        if (btClient != null) {
+            closeQuietly(btClient)
+            stopFallback()
+            log("WoMic：蓝牙连接服务已停止")
         }
     }
 
     fun stop() {
         var wasRunning: Boolean
         var server: ServerSocket? = null
-        var client: Socket? = null
+        var client: ClientConnection? = null
+        var btServer: BluetoothServerSocket? = null
         synchronized(protoLock) {
             wasRunning = running
             if (!wasRunning) return
             running = false
+            bluetoothEnabled = false
             streaming = false
             streamGen++
             resetPcmBuffer()
             server = serverSocket
             serverSocket = null
-            client = clientSocket
-            clientSocket = null
+            btServer = bluetoothServerSocket
+            bluetoothServerSocket = null
+            client = clientConnection
+            clientConnection = null
             closeQuietly(server)
+            closeQuietly(btServer)
             closeQuietly(client)
             closeUdpLocked()
             clientIp = null
@@ -215,9 +373,10 @@ object WomicMicServer {
         appContext = null
         logSink = {}
         acceptThread = null
+        bluetoothAcceptThread = null
     }
 
-    // ---------------------------------------------------------------- TCP 控制通道
+    // ---------------------------------------------------------------- 控制通道
 
     private fun acceptLoop(server: ServerSocket) {
         while (running) {
@@ -230,19 +389,15 @@ object WomicMicServer {
                 closeQuietly(socket)
                 break
             }
-            attachClient(socket)
+            attachClient(ClientConnection.fromSocket(socket))
         }
     }
 
-    private fun attachClient(socket: Socket) {
-        try {
-            socket.tcpNoDelay = true
-        } catch (ignored: Exception) {
-        }
+    private fun attachClient(connection: ClientConnection) {
         val old = synchronized(protoLock) {
-            val previous = clientSocket
-            clientSocket = socket
-            clientIp = socket.inetAddress
+            val previous = clientConnection
+            clientConnection = connection
+            clientIp = connection.ip
             clientUdpPort = 0
             streaming = false
             streamGen++
@@ -254,18 +409,17 @@ object WomicMicServer {
             log("WoMic：新的客户端接入，已断开旧连接")
         }
         stopFallback()
-        log("WoMic：电脑客户端已连接 ${socket.inetAddress?.hostAddress.orEmpty()}")
-        Thread({ clientLoop(socket) }, "womic-client").apply {
+        log("WoMic：${if (connection.isBluetooth) "蓝牙" else "电脑"}客户端已连接 ${connection.ip?.hostAddress.orEmpty()}")
+        Thread({ clientLoop(connection) }, "womic-client").apply {
             isDaemon = true
             start()
         }
     }
 
-    private fun clientLoop(socket: Socket) {
+    private fun clientLoop(connection: ClientConnection) {
         try {
-            val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
-            val output = socket.getOutputStream()
-            while (running && !socket.isClosed) {
+            val input = DataInputStream(BufferedInputStream(connection.input))
+            while (running) {
                 val cmd = input.read()
                 if (cmd < 0) break
                 val lenBytes = ByteArray(4)
@@ -280,29 +434,29 @@ object WomicMicServer {
                 }
                 val payload = ByteArray(len)
                 if (len > 0) input.readFully(payload)
-                handleCommand(socket, output, cmd, payload)
+                handleCommand(connection, cmd, payload)
             }
         } catch (e: Exception) {
-            if (running && !socket.isClosed) {
+            if (running) {
                 log("WoMic：客户端读取异常 ${e.message}")
             }
         } finally {
-            closeQuietly(socket)
-            onClientClosed(socket)
+            closeQuietly(connection)
+            onClientClosed(connection)
         }
     }
 
-    private fun handleCommand(socket: Socket, output: OutputStream, cmd: Int, payload: ByteArray) {
+    private fun handleCommand(connection: ClientConnection, cmd: Int, payload: ByteArray) {
         when (cmd) {
             0x65 -> {
                 log("WoMic：客户端版本检查")
-                sendReply(output, 0x65, byteArrayOf(0x00, 0x04))
+                sendReply(connection, 0x65, byteArrayOf(0x00, 0x04))
             }
 
             0x66 -> {
                 if (payload.size < 6) {
                     log("WoMic：0x66 配置长度不对 ${payload.size}")
-                    sendReply(output, 0x66, byteArrayOf(0x00))
+                    sendReply(connection, 0x66, byteArrayOf(0x00))
                     return
                 }
                 val codec = payload[0].toInt() and 0xFF
@@ -312,18 +466,19 @@ object WomicMicServer {
                         ((payload[4].toInt() and 0xFF) shl 8) or
                         (payload[5].toInt() and 0xFF)
                 synchronized(protoLock) {
-                    if (clientSocket === socket) {
-                        clientIp = socket.inetAddress
+                    if (clientConnection === connection) {
+                        clientIp = connection.ip
                         clientUdpPort = port
                     }
                 }
                 log("WoMic：编码配置 codec=$codec 采样率档=$rateIdx 客户端UDP端口=$port")
-                sendReply(output, 0x66, byteArrayOf(0x00))
+                sendReply(connection, 0x66, byteArrayOf(0x00))
             }
 
             0x67 -> {
+                // USB / 蓝牙模式下音频和 0x67 回复共用连接，先回包再启动发送，避免音频帧抢在回复前面
+                sendReply(connection, 0x67, byteArrayOf(0x00))
                 val started = startStreaming()
-                sendReply(output, 0x67, byteArrayOf(0x00))
                 if (started) {
                     log("WoMic：开始采集并发送音频")
                     playConnectedChime()
@@ -346,7 +501,7 @@ object WomicMicServer {
         }
     }
 
-    private fun sendReply(output: OutputStream, cmd: Int, payload: ByteArray) {
+    private fun sendReply(connection: ClientConnection, cmd: Int, payload: ByteArray) {
         val frame = ByteArray(5 + payload.size)
         frame[0] = cmd.toByte()
         val len = payload.size
@@ -356,17 +511,19 @@ object WomicMicServer {
         frame[4] = len.toByte()
         if (payload.isNotEmpty()) System.arraycopy(payload, 0, frame, 5, payload.size)
         try {
-            output.write(frame)
-            output.flush()
+            synchronized(connection) {
+                connection.output.write(frame)
+                connection.output.flush()
+            }
         } catch (e: Exception) {
             if (running) log("WoMic：回复指令 0x${Integer.toHexString(cmd)} 失败 ${e.message}")
         }
     }
 
-    private fun onClientClosed(socket: Socket) {
+    private fun onClientClosed(connection: ClientConnection) {
         val wasCurrent = synchronized(protoLock) {
-            if (clientSocket === socket) {
-                clientSocket = null
+            if (clientConnection === connection) {
+                clientConnection = null
                 true
             } else {
                 false
@@ -374,7 +531,7 @@ object WomicMicServer {
         }
         if (wasCurrent) {
             stopStreaming("电脑客户端断开")
-            log("WoMic：电脑客户端已断开")
+            log("WoMic：${if (connection.isBluetooth) "蓝牙" else "电脑"}客户端已断开")
         }
     }
 
@@ -420,13 +577,11 @@ object WomicMicServer {
     private fun startStreaming(): Boolean {
         synchronized(protoLock) {
             if (!running) return false
+            if (clientConnection == null) return false
             val ip = clientIp
             val port = clientUdpPort
-            if (ip == null || port <= 0) {
-                log("WoMic：客户端还没上报 UDP 端口")
-                return false
-            }
-            if (ensureUdpLocked() == null) return false
+            // 0x66 上报端口为 0 是 USB / 蓝牙模式：音频直接走控制连接，不需要 UDP socket
+            if (port > 0 && (ip == null || ensureUdpLocked() == null)) return false
             resetPcmBuffer()
             streamGen++
             val gen = streamGen
@@ -624,16 +779,6 @@ object WomicMicServer {
     }
 
     private fun sendAudioPacket(gen: Int, opus: ByteArray, seq: Int, tsMs: Int): Boolean {
-        val ip: InetAddress
-        val port: Int
-        val socket: DatagramSocket
-        synchronized(protoLock) {
-            if (!running || !streaming || streamGen != gen) return false
-            ip = clientIp ?: return false
-            port = clientUdpPort
-            if (port <= 0) return false
-            socket = udpSocket ?: return false
-        }
         val total = HEADER_SIZE + opus.size
         val packet = ByteArray(total)
         packet[0] = 0x04
@@ -649,8 +794,30 @@ object WomicMicServer {
         packet[9] = tsMs.toByte()
         packet[10] = 0x05
         System.arraycopy(opus, 0, packet, HEADER_SIZE, opus.size)
+        val ip: InetAddress?
+        val port: Int
+        val udp: DatagramSocket?
+        val conn: ClientConnection?
+        synchronized(protoLock) {
+            if (!running || !streaming || streamGen != gen) return false
+            ip = clientIp
+            port = clientUdpPort
+            udp = udpSocket
+            conn = clientConnection
+        }
         return try {
-            socket.send(DatagramPacket(packet, total, ip, port))
+            if (port == 0) {
+                // USB / 蓝牙模式：音频帧直接写进同一条控制连接
+                val active = conn ?: return false
+                synchronized(active) {
+                    active.output.write(packet)
+                    active.output.flush()
+                }
+            } else {
+                val dest = ip ?: return false
+                val sock = udp ?: return false
+                sock.send(DatagramPacket(packet, total, dest, port))
+            }
             true
         } catch (e: Exception) {
             false
@@ -985,6 +1152,13 @@ object WomicMicServer {
     private fun closeQuietly(server: ServerSocket?) {
         try {
             server?.close()
+        } catch (ignored: Exception) {
+        }
+    }
+
+    private fun closeQuietly(closeable: Closeable?) {
+        try {
+            closeable?.close()
         } catch (ignored: Exception) {
         }
     }

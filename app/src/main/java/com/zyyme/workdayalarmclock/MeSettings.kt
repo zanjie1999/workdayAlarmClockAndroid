@@ -152,6 +152,8 @@ object MeSettings {
     const val KEY_XIAOZHI_WAKE_DENOISE = "xiaozhi_wake_denoise"
     // WoMic麦克风（兼容 WO Mic 官方电脑客户端的手机端服务）
     const val KEY_WOMIC_MIC = "womic_mic"
+    // 蓝牙连接服务（RFCOMM 监听，供 WoMic 官方电脑客户端蓝牙模式连接）
+    const val KEY_WOMIC_BLUETOOTH = "womic_bluetooth"
     // WoMic麦克风降噪（VOICE_COMMUNICATION 通话音源）
     const val KEY_WOMIC_MIC_DENOISE = "womic_mic_denoise"
     // WoMic自动增益（上行响度均衡）
@@ -183,8 +185,8 @@ object MeSettings {
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
         KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE,
-        KEY_WOMIC_MIC, KEY_WOMIC_MIC_DENOISE, KEY_WOMIC_MIC_AUTO_GAIN,
-        KEY_WOMIC_MIC_AI_DENOISE
+        KEY_WOMIC_MIC, KEY_WOMIC_BLUETOOTH, KEY_WOMIC_MIC_DENOISE,
+        KEY_WOMIC_MIC_AUTO_GAIN, KEY_WOMIC_MIC_AI_DENOISE
     )
 
     private val INT_KEYS = setOf(
@@ -692,6 +694,13 @@ object MeSettings {
 
     fun setWomicMicEnabled(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_WOMIC_MIC, enabled)
+
+    /** 蓝牙连接服务：开=同时监听蓝牙 RFCOMM，供 WoMic 电脑客户端蓝牙模式连接（默认关） */
+    fun isWomicBluetoothEnabled(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WOMIC_BLUETOOTH, false)
+
+    fun setWomicBluetoothEnabled(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_WOMIC_BLUETOOTH, enabled)
 
     /** WoMic麦克风降噪：开=VOICE_COMMUNICATION 通话音源，关=MIC 裸麦（默认关） */
     fun isWomicMicDenoise(context: Context): Boolean =

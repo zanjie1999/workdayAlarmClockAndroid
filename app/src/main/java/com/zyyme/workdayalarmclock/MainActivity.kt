@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_XIAOZHI_PERMISSIONS = 104
         private const val REQUEST_XIAOZHI_CAMERA_PERMISSION = 105
         private const val REQUEST_WOMIC_MIC_PERMISSION = 106
+        private const val REQUEST_WOMIC_BLUETOOTH_PERMISSION = 107
         private const val LOG_REFRESH_DELAY_MILLIS = 250L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
     }
@@ -102,6 +103,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingXiaozhiEnableSwitch: Switch? = null
     /** 等麦克风权限的 WoMic麦克风 开关，授权回来后自动置为开 */
     private var pendingWomicMicEnableSwitch: Switch? = null
+    /** 等蓝牙权限的「蓝牙连接服务」开关，授权回来后自动置为开 */
+    private var pendingWomicBluetoothSwitch: Switch? = null
     /** 等摄像头权限的「允许拍照」开关，授权回来后自动置为开 */
     private var pendingXiaozhiPhotoSwitch: Switch? = null
     private var dpadPassthrough = false
@@ -698,6 +701,19 @@ class MainActivity : AppCompatActivity() {
         MeService.me?.syncWomicMicSetting()
     }
 
+    /** 蓝牙连接服务开关：落盘并在总开关打开时同步启停 RFCOMM 监听 */
+    private fun applyWomicBluetoothEnabled(enabled: Boolean) {
+        MeSettings.setWomicBluetoothEnabled(this, enabled)
+        if (MeSettings.isWomicMicEnabled(this)) {
+            MeService.me?.syncWomicMicSetting()
+        }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ActivityCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+
     private fun hasRecordAudioPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                 ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
@@ -1157,6 +1173,19 @@ class MainActivity : AppCompatActivity() {
             }
             if (!granted) {
                 Toast.makeText(this, "麦克风权限未授权，WoMic麦克风无法使用", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (requestCode == REQUEST_WOMIC_BLUETOOTH_PERMISSION) {
+            val granted = hasBluetoothConnectPermission()
+            val pendingSwitch = pendingWomicBluetoothSwitch
+            pendingWomicBluetoothSwitch = null
+            if (pendingSwitch != null) {
+                // 置 true 会回调监听器，由 applyWomicBluetoothEnabled 落库
+                pendingSwitch.isChecked = granted
+            }
+            if (!granted) {
+                Toast.makeText(this, "蓝牙权限未授权，蓝牙连接服务无法使用", Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -1781,6 +1810,27 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
             setPadding(0, dp(2), 0, dp(6))
         })
+
+        // 蓝牙连接服务：从属于上面的总开关，Android 12+ 需要 BLUETOOTH_CONNECT，授权回来再自动打开
+        val bluetoothSwitch = Switch(this).apply {
+            text = "蓝牙连接服务"
+            isChecked = MeSettings.isWomicBluetoothEnabled(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        bluetoothSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked && !hasBluetoothConnectPermission()) {
+                pendingWomicBluetoothSwitch = bluetoothSwitch
+                bluetoothSwitch.isChecked = false
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
+                    REQUEST_WOMIC_BLUETOOTH_PERMISSION
+                )
+                return@setOnCheckedChangeListener
+            }
+            applyWomicBluetoothEnabled(checked)
+        }
+        container.addView(bluetoothSwitch)
 
         val micDenoiseSwitch = Switch(this).apply {
             text = "麦克风降噪"

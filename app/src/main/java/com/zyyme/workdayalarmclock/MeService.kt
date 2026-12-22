@@ -948,9 +948,16 @@ class MeService : Service() {
             MeSettings.setWomicMicEnabled(this, false)
             print2LogView("麦克风权限未授权，WoMic麦克风未启动")
         }
+        val micEnabled = MeSettings.isWomicMicEnabled(this)
+        // 蓝牙连接服务是WoMic麦克风的蓝牙功能开关，只在总开关打开时生效
+        val bluetoothEnabled = micEnabled && MeSettings.isWomicBluetoothEnabled(this)
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
-        if (MeSettings.isWomicMicEnabled(this)) {
-            WomicMicServer.start(applicationContext, WomicMicServer.DEFAULT_PORT) { message ->
+        if (micEnabled) {
+            WomicMicServer.start(
+                applicationContext,
+                WomicMicServer.DEFAULT_PORT,
+                bluetooth = bluetoothEnabled
+            ) { message ->
                 print2LogView(message)
             }
         } else {
