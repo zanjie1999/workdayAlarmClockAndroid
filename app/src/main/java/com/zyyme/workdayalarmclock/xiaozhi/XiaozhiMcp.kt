@@ -33,6 +33,7 @@ object XiaozhiMcp {
     const val TOOL_CLOCK = "self.app.clock"
     const val TOOL_SCREEN_DUMP = "self.screen.dump"
     const val TOOL_SCREEN_TAP = "self.screen.tap"
+    const val TOOL_SCREEN_INPUT = "self.screen.input"
     const val TOOL_SCREEN_SCROLL = "self.screen.scroll"
     const val TOOL_SCREEN_KEY = "self.screen.key"
 
@@ -112,7 +113,8 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
 5||switch:off|蓝牙|1240,610|click
 1||list||540,1094|scroll+
 类型：input 输入框、switch:on/off 开关、button 按钮、list 能滚动的区域、row 整行、icon 没有文字的图形按钮
-动作：click 能点、long 能长按、scroll+ 往后翻、scroll- 往前翻、text 能填字
+动作：click 能点、long 能长按、scroll+ 往后翻、scroll- 往前翻、text 能填字（用 self.screen.input）
+密码框的内容只会显示成「有n个字符」。
 序号只对这一次结果有效，界面一变就要重新读。用户问「屏幕上有什么能点的」「帮我点那个」时先用它。
 返回和主页这类系统动作不用找按钮，直接用 self.screen.key。"""
 
@@ -120,6 +122,12 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
     private const val SCREEN_TAP_DESCRIPTION = """点屏幕上清单里的第几条。id 必须是最近一次 self.screen.dump 返回的序号，界面变了序号就全变了。
 拿不准序号时先 dump 一次再点，不要凭上一轮的序号硬点。
 例：id=12"""
+
+    /** 填字工具说明 */
+    private const val SCREEN_INPUT_DESCRIPTION = """往清单里某一条输入框填文字。id 必须是最近一次 self.screen.dump 里类型是 input 的那条序号。
+text 是完整要填的内容，会覆盖输入框原有内容；传空字符串清空输入框。
+密码框也能填，读屏只会显示「有n个字符」，不要试图读取密码内容。
+填完界面可能会变，要继续操作先重新 dump。"""
 
     /** 滚动工具说明 */
     private const val SCREEN_SCROLL_DESCRIPTION = """把清单里某一条所在的可滚区域翻一页。id 一般填类型是 list 的那一条的序号。
@@ -144,6 +152,7 @@ back 返回、home 回桌面、recents 打开多任务
      * @param allowScreen 辅助功能是否在跑；没跑时屏幕类工具不出现，也不该被调用
      * @param screenDump 当前屏幕清单，一行一条
      * @param screenTap 点清单里的第几条
+     * @param screenInput 往清单里的输入框填字
      * @param screenScroll 滚第几条所在的可滚区域
      * @param screenKey back / home / recents
      */
@@ -160,6 +169,7 @@ back 返回、home 回桌面、recents 打开多任务
         allowScreen: Boolean,
         screenDump: () -> String,
         screenTap: (Int) -> String,
+        screenInput: (Int, String) -> String,
         screenScroll: (Int, Boolean) -> String,
         screenKey: (String) -> String
     ): String? {
@@ -192,7 +202,7 @@ back 返回、home 回桌面、recents 打开多任务
                     callResult(
                         params, modern, runCommand, deviceStatus, capturePhoto,
                         listApps, openApp, openClock,
-                        screenDump, screenTap, screenScroll, screenKey
+                        screenDump, screenTap, screenInput, screenScroll, screenKey
                     ),
                     modern, serverVersion
                 )
@@ -299,7 +309,7 @@ back 返回、home 回桌面、recents 打开多任务
         if (allowPhoto) tools.put(photoTool())
         tools.put(appListTool()).put(appLaunchTool()).put(clockTool())
         if (allowScreen) {
-            tools.put(screenDumpTool()).put(screenTapTool())
+            tools.put(screenDumpTool()).put(screenTapTool()).put(screenInputTool())
                 .put(screenScrollTool()).put(screenKeyTool())
         }
         val result = JSONObject().put("tools", tools)
@@ -395,6 +405,24 @@ back 返回、home 回桌面、recents 打开多任务
                 .put("required", JSONArray().put("id")))
     }
 
+    private fun screenInputTool(): JSONObject {
+        val idProperty = JSONObject()
+            .put("type", "integer")
+            .put("description", "最近一次 self.screen.dump 里类型是 input 的那条序号")
+        val textProperty = JSONObject()
+            .put("type", "string")
+            .put("description", "完整要填的内容，覆盖原有内容；空字符串清空输入框")
+        return JSONObject()
+            .put("name", TOOL_SCREEN_INPUT)
+            .put("description", SCREEN_INPUT_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("id", idProperty)
+                    .put("text", textProperty))
+                .put("required", JSONArray().put("id").put("text")))
+    }
+
     private fun screenScrollTool(): JSONObject {
         val idProperty = JSONObject()
             .put("type", "integer")
@@ -437,6 +465,7 @@ back 返回、home 回桌面、recents 打开多任务
         openClock: () -> String,
         screenDump: () -> String,
         screenTap: (Int) -> String,
+        screenInput: (Int, String) -> String,
         screenScroll: (Int, Boolean) -> String,
         screenKey: (String) -> String
     ): JSONObject {
@@ -480,6 +509,15 @@ back 返回、home 回桌面、recents 打开多任务
                 val id = params?.optJSONObject("arguments")?.optInt("id", -1) ?: -1
                 if (id <= 0) return errorResult("id 必须是 self.screen.dump 结果里的序号")
                 textResult(screenTap(id), isError = false)
+            }
+
+            TOOL_SCREEN_INPUT -> {
+                val arguments = params?.optJSONObject("arguments")
+                val id = arguments?.optInt("id", -1) ?: -1
+                if (id <= 0) return errorResult("id 必须是 self.screen.dump 结果里的序号")
+                val rawText = arguments?.opt("text")
+                if (rawText !is String) return errorResult("text 参数必须是字符串")
+                textResult(screenInput(id, rawText), isError = false)
             }
 
             TOOL_SCREEN_SCROLL -> {

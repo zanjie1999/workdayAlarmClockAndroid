@@ -1003,6 +1003,9 @@ class MeService : Service() {
         override fun screenTap(index: Int): String =
             accessibleUi()?.tapNode(index) ?: ME_ACCESSIBILITY_OFF
 
+        override fun screenInput(index: Int, text: String): String =
+            accessibleUi()?.inputText(index, text) ?: ME_ACCESSIBILITY_OFF
+
         override fun screenScroll(index: Int, forward: Boolean): String =
             accessibleUi()?.scrollNode(index, forward) ?: ME_ACCESSIBILITY_OFF
 

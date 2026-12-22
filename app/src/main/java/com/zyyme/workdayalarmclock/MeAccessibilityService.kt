@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -282,6 +283,42 @@ class MeAccessibilityService : AccessibilityService() {
         return error ?: result ?: notFound(index)
     }
 
+    /**
+     * 往清单里的第 [index] 个输入框填 [text]，覆盖原有内容，空串清空。
+     * 密码框也能填；填完只报字符数，不把内容回带出去。
+     */
+    fun inputText(index: Int, text: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            return "系统版本太低，不支持无障碍填字"
+        }
+        var result: String? = null
+        val error = forEachActionable { current, node, _, _ ->
+            if (current == index) {
+                result = fillText(node, text)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    private fun fillText(node: AccessibilityNodeInfo, text: String): String {
+        val className = node.className?.toString().orEmpty()
+        val looksEditable = isEditableNode(node) || className.contains("EditText") ||
+            hasAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT)
+        if (!looksEditable) return "这一条不是输入框，不能填字"
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            "已填入 ${text.length} 个字符"
+        } else {
+            "填字失败：这个输入框不接受无障碍填字（多半是自绘控件）"
+        }
+    }
+
     /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 表示往后翻（看下面的内容） */
     fun scrollNode(index: Int, forward: Boolean): String {
         var result: String? = null
@@ -449,9 +486,19 @@ class MeAccessibilityService : AccessibilityService() {
             "${clip(subText, DUMP_SUB_MAX)}|$center|${actionNames(node)}"
     }
 
-    /** 主文本：text 优先，没有再退到 contentDescription（「返回」「更多选项」这类图标按钮只有后者） */
-    private fun textOf(node: AccessibilityNodeInfo): String =
-        clean(node.text?.toString().orEmpty()).ifEmpty { clean(node.contentDescription?.toString().orEmpty()) }
+    /**
+     * 主文本：text 优先，没有再退到 contentDescription（「返回」「更多选项」这类图标按钮只有后者）。
+     * 密码框一律不读真实内容，只报「有n个字符」。
+     */
+    private fun textOf(node: AccessibilityNodeInfo): String {
+        if (isPasswordNode(node)) {
+            val len = node.text?.toString().orEmpty().length
+            return "有${len}个字符"
+        }
+        return clean(node.text?.toString().orEmpty()).ifEmpty {
+            clean(node.contentDescription?.toString().orEmpty())
+        }
+    }
 
     /**
      * 子树里有用的那点文字，最多 [DUMP_SUB_SEGMENTS] 段，跳过和主文本重复的。
@@ -536,6 +583,9 @@ class MeAccessibilityService : AccessibilityService() {
     // 下面三个属性/方法都是 API 18+ 才有，老机器上不能直接碰
     private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isEditable
+
+    private fun isPasswordNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isPassword
 
     private fun isCheckableNode(node: AccessibilityNodeInfo): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isCheckable

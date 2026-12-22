@@ -858,6 +858,13 @@ object XiaozhiAssistant {
                 lastScreenActionAt = SystemClock.uptimeMillis()
                 result
             },
+            screenInput = { index, text ->
+                // 只记条数和字数，文字内容不落日志
+                log("读屏输入 $index 共${text.length}字")
+                val result = host?.screenInput(index, text) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
+            },
             screenScroll = { index, forward ->
                 log("读屏滚动 $index ${if (forward) "down" else "up"}")
                 val result = host?.screenScroll(index, forward) ?: "设备未就绪"

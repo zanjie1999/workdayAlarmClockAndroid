@@ -61,6 +61,9 @@ interface XiaozhiHost {
     /** 点屏幕上第 [index] 条（序号来自最近一次 [screenDump]） */
     fun screenTap(index: Int): String
 
+    /** 往清单里第 [index] 个输入框填 [text]，覆盖原有内容；密码框只报字符数不外传内容 */
+    fun screenInput(index: Int, text: String): String
+
     /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 看下面的内容 */
     fun screenScroll(index: Int, forward: Boolean): String
 
