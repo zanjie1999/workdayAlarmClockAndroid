@@ -700,9 +700,9 @@ object MeSettings {
     fun setWomicMicDenoise(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_WOMIC_MIC_DENOISE, enabled)
 
-    /** WoMic 自动增益：按 20ms 帧做上行响度均衡（默认开） */
+    /** WoMic 自动增益：按 20ms 帧做上行响度均衡（默认关） */
     fun isWomicMicAutoGain(context: Context): Boolean =
-        preferences(context).getBoolean(KEY_WOMIC_MIC_AUTO_GAIN, true)
+        preferences(context).getBoolean(KEY_WOMIC_MIC_AUTO_GAIN, false)
 
     fun setWomicMicAutoGain(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_WOMIC_MIC_AUTO_GAIN, enabled)
