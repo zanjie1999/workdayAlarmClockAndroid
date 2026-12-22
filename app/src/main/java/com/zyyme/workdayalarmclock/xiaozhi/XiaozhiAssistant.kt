@@ -256,8 +256,10 @@ object XiaozhiAssistant {
         }
         stateMachine.autoContinue = cfg.autoContinue
         stateMachine.silenceTimeoutMs = cfg.silenceTimeoutMs
-        // AI 降噪关掉且没有会话在跑，就把模型会话还回去（0.54MB 权重 + ORT 的 arena 不白占）
-        if (!cfg.aiDenoise && !sessionActive) VoiceWakeBridge.releaseDenoise()
+        // AI 降噪关掉且没有会话在跑、WoMic 兜底也不在用，就把模型会话还回去（0.54MB 权重 + ORT 的 arena 不白占）
+        if (!cfg.aiDenoise && !sessionActive && !WomicMicServer.isFallbackAiDenoiseActive()) {
+            VoiceWakeBridge.releaseDenoise()
+        }
         if (!cfg.enabled && sessionActive) stop("模块已关闭")
         // 开关或唤醒词改过都要重新同步待机监听
         syncIdleListening()

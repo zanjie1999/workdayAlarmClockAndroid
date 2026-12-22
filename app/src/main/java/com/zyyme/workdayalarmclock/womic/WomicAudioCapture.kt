@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Process
 import com.zyyme.workdayalarmclock.xiaozhi.AutoGain
+import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -13,8 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * 小智自己的采集固定 16k，只能给 WO Mic 8k 带宽；小智没占麦时默认用 48k 开全频带。
  * 叮咚Play（Intelcht_mrd）的麦克风 HAL 只能出 16k，外面会传 sampleRate=16000。
- * 音源和自动增益照小智设置里的麦克风配置；AI 降噪模型是 16k 的，这里不挂。
- * 采集线程只做 read + 增益 + 回调（回调方只拷贝入队），编码在 WO Mic 的发送线程。
+ * 开了 AI 降噪时也用 16k（GTCRN 模型只吃 16k），外面同样传 sampleRate=16000。
+ * 音源和自动增益照小智设置里的麦克风配置；AI 降噪走 [VoiceWakeBridge.denoise]，
+ * 插件没准备好时自动按原始音频继续。
+ * 采集线程只做 read + 降噪 + 增益 + 回调（回调方只拷贝入队），编码在 WO Mic 的发送线程。
  */
 class WomicAudioCapture(
     /** 采集采样率：48000；叮咚Play 只能 16000 */
@@ -23,6 +26,8 @@ class WomicAudioCapture(
     private val denoise: Boolean,
     /** 自动增益：按 20ms 帧做上行响度均衡 */
     private val autoGain: Boolean,
+    /** AI 降噪：走唤醒插件里的 GTCRN（只支持 16k），插件不可用时自动退回原始音频 */
+    private val aiDenoise: Boolean = false,
     private val onPcm: (ShortArray, Int) -> Unit,
     private val onError: (String) -> Unit = {},
     private val log: (String) -> Unit = {}
@@ -46,8 +51,12 @@ class WomicAudioCapture(
     private var captureThread: Thread? = null
     private var record: AudioRecord? = null
     private var gain: AutoGain? = null
+    private var denoiseOut = ShortArray(0)
 
     val isRecording: Boolean get() = recording
+
+    /** 这个实例是否开了 AI 降噪（外面据此决定别把降噪模型会话释放掉） */
+    val isAiDenoise: Boolean get() = aiDenoise
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
@@ -101,7 +110,8 @@ class WomicAudioCapture(
         recording = true
         log(
             "录音参数 ${sampleRate}Hz 单声道 音源=${if (denoise) "VOICE_COMMUNICATION" else "MIC"}" +
-                    " | 自动增益=${if (autoGain) "开" else "关"}"
+                    " | 自动增益=${if (autoGain) "开" else "关"}" +
+                    " | AI降噪=${if (aiDenoise) "开" else "关"}"
         )
         captureThread = Thread({ captureLoop(recorder) }, "womic-capture").apply { start() }
         return true
@@ -124,6 +134,13 @@ class WomicAudioCapture(
                         break
                     }
                     continue
+                }
+                // 顺序和小智采集一致：先 AI 降噪再补增益，不然增益把底噪一起顶上去
+                if (aiDenoise) {
+                    if (denoiseOut.size < read) denoiseOut = ShortArray(read)
+                    if (VoiceWakeBridge.denoise(buffer, denoiseOut, read)) {
+                        System.arraycopy(denoiseOut, 0, buffer, 0, read)
+                    }
                 }
                 gain?.process(buffer, read)
                 onPcm(buffer, read)

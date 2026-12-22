@@ -152,6 +152,12 @@ object MeSettings {
     const val KEY_XIAOZHI_WAKE_DENOISE = "xiaozhi_wake_denoise"
     // WoMic麦克风（兼容 WO Mic 官方电脑客户端的手机端服务）
     const val KEY_WOMIC_MIC = "womic_mic"
+    // WoMic麦克风降噪（VOICE_COMMUNICATION 通话音源）
+    const val KEY_WOMIC_MIC_DENOISE = "womic_mic_denoise"
+    // WoMic自动增益（上行响度均衡）
+    const val KEY_WOMIC_MIC_AUTO_GAIN = "womic_mic_auto_gain"
+    // WoMic AI降噪（插件里的 GTCRN 模型）
+    const val KEY_WOMIC_MIC_AI_DENOISE = "womic_mic_ai_denoise"
 
     // 开机启动应用列表，实际存在 app_list 里，值是逗号分隔的包名
     const val VIRTUAL_KEY_STARTUP_APPS = "startup_apps"
@@ -177,7 +183,8 @@ object MeSettings {
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
         KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE,
-        KEY_WOMIC_MIC
+        KEY_WOMIC_MIC, KEY_WOMIC_MIC_DENOISE, KEY_WOMIC_MIC_AUTO_GAIN,
+        KEY_WOMIC_MIC_AI_DENOISE
     )
 
     private val INT_KEYS = setOf(
@@ -685,4 +692,25 @@ object MeSettings {
 
     fun setWomicMicEnabled(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_WOMIC_MIC, enabled)
+
+    /** WoMic麦克风降噪：开=VOICE_COMMUNICATION 通话音源，关=MIC 裸麦（默认关） */
+    fun isWomicMicDenoise(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WOMIC_MIC_DENOISE, false)
+
+    fun setWomicMicDenoise(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_WOMIC_MIC_DENOISE, enabled)
+
+    /** WoMic 自动增益：按 20ms 帧做上行响度均衡（默认开） */
+    fun isWomicMicAutoGain(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WOMIC_MIC_AUTO_GAIN, true)
+
+    fun setWomicMicAutoGain(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_WOMIC_MIC_AUTO_GAIN, enabled)
+
+    /** WoMic AI降噪：调唤醒插件里的 GTCRN 模型，只支持 16k（默认关） */
+    fun isWomicMicAiDenoise(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_WOMIC_MIC_AI_DENOISE, false)
+
+    fun setWomicMicAiDenoise(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_WOMIC_MIC_AI_DENOISE, enabled)
 }

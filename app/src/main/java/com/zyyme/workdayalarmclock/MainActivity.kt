@@ -100,8 +100,8 @@ class MainActivity : AppCompatActivity() {
     private var openAmbientDialogAfterPermission = false
     /** 等麦克风权限的开关，授权回来后自动置为开 */
     private var pendingXiaozhiEnableSwitch: Switch? = null
-    /** 等麦克风权限的 WoMic麦克风 开关 */
-    private var pendingWomicMicEnable = false
+    /** 等麦克风权限的 WoMic麦克风 开关，授权回来后自动置为开 */
+    private var pendingWomicMicEnableSwitch: Switch? = null
     /** 等摄像头权限的「允许拍照」开关，授权回来后自动置为开 */
     private var pendingXiaozhiPhotoSwitch: Switch? = null
     private var dpadPassthrough = false
@@ -498,17 +498,9 @@ class MainActivity : AppCompatActivity() {
                 showXiaozhiSettingsDialog()
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == TOGGLE_WOMIC_MIC) {
-                val enable = !menuItem.isChecked
-                if (enable && !hasRecordAudioPermission()) {
-                    pendingWomicMicEnable = true
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        REQUEST_WOMIC_MIC_PERMISSION
-                    )
-                } else {
-                    applyWomicMicEnabled(enable)
-                }
+                // 勾选只是回显，点一下打开设置弹窗，不直接切换开关
+                menuItem.isChecked = MeSettings.isWomicMicEnabled(this)
+                showWomicMicSettingsDialog()
                 return@setOnMenuItemClickListener true
             }
 
@@ -1157,15 +1149,14 @@ class MainActivity : AppCompatActivity() {
         }
         if (requestCode == REQUEST_WOMIC_MIC_PERMISSION) {
             val granted = hasRecordAudioPermission()
-            val pending = pendingWomicMicEnable
-            pendingWomicMicEnable = false
-            if (pending) {
-                if (granted) {
-                    applyWomicMicEnabled(true)
-                } else {
-                    settingsPopupMenu?.menu?.findItem(TOGGLE_WOMIC_MIC)?.isChecked = false
-                    Toast.makeText(this, "麦克风权限未授权，WoMic麦克风无法使用", Toast.LENGTH_LONG).show()
-                }
+            val pendingSwitch = pendingWomicMicEnableSwitch
+            pendingWomicMicEnableSwitch = null
+            if (pendingSwitch != null) {
+                // 置 true 会回调监听器，由 applyWomicMicEnabled 落库
+                pendingSwitch.isChecked = granted
+            }
+            if (!granted) {
+                Toast.makeText(this, "麦克风权限未授权，WoMic麦克风无法使用", Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -1754,6 +1745,103 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnShowListener { mainHandler.postDelayed(activationRefresher, 800L) }
         dialog.setOnDismissListener { mainHandler.removeCallbacks(activationRefresher) }
         dialog.show()
+    }
+
+    private fun showWomicMicSettingsDialog() {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+
+        // 功能总开关：没有麦克风权限时先申请，授权回来再自动打开
+        val enableSwitch = Switch(this).apply {
+            text = "启用WoMic麦克风"
+            isChecked = MeSettings.isWomicMicEnabled(this@MainActivity)
+        }
+        enableSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked && !hasRecordAudioPermission()) {
+                pendingWomicMicEnableSwitch = enableSwitch
+                enableSwitch.isChecked = false
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.RECORD_AUDIO),
+                    REQUEST_WOMIC_MIC_PERMISSION
+                )
+                return@setOnCheckedChangeListener
+            }
+            applyWomicMicEnabled(checked)
+        }
+        container.addView(enableSwitch)
+
+        container.addView(TextView(this).apply {
+            text = "开启后用WoMic官方的电脑客户端Wi-Fi模式连接左上角IP"
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        val micDenoiseSwitch = Switch(this).apply {
+            text = "麦克风降噪"
+            isChecked = MeSettings.isWomicMicDenoise(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(micDenoiseSwitch)
+
+        val autoGainSwitch = Switch(this).apply {
+            text = "自动增益"
+            isChecked = MeSettings.isWomicMicAutoGain(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(autoGainSwitch)
+
+        // AI 降噪：模型和 so 都在唤醒插件里，没装或者版本太旧就走同一套下载引导
+        val aiDenoiseSwitch = Switch(this).apply {
+            text = "AI降噪"
+            isChecked = MeSettings.isWomicMicAiDenoise(this@MainActivity)
+            setPadding(0, dp(10), 0, 0)
+        }
+        aiDenoiseSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!checked) return@setOnCheckedChangeListener
+            if (!MeUpdater.isPluginInstalled(this@MainActivity)) {
+                aiDenoiseSwitch.isChecked = false
+                showVoiceWakeInstallDialog(forDenoise = true)
+                return@setOnCheckedChangeListener
+            }
+            // AI 降噪开了就关掉系统麦克风降噪，两者别叠一起
+            micDenoiseSwitch.isChecked = false
+        }
+        container.addView(aiDenoiseSwitch)
+
+        container.addView(TextView(this).apply {
+            text = "AI降噪需要安装语音唤醒插件，保存后下次采集生效"
+            textSize = 12f
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        val scroll = ScrollView(this).apply { addView(container) }
+
+        AlertDialog.Builder(this)
+            .setTitle("WoMic麦克风")
+            .setView(scroll)
+            .setNegativeButton("关闭", null)
+            .setPositiveButton("保存") { _, _ ->
+                saveWomicMicSettings(micDenoiseSwitch, autoGainSwitch, aiDenoiseSwitch)
+                MeService.me?.syncWomicMicSetting()
+                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun saveWomicMicSettings(
+        micDenoiseSwitch: Switch,
+        autoGainSwitch: Switch,
+        aiDenoiseSwitch: Switch
+    ) {
+        MeSettings.setWomicMicDenoise(this, micDenoiseSwitch.isChecked)
+        MeSettings.setWomicMicAutoGain(this, autoGainSwitch.isChecked)
+        MeSettings.setWomicMicAiDenoise(this, aiDenoiseSwitch.isChecked)
     }
 
     /**

@@ -12,6 +12,7 @@ import com.zyyme.workdayalarmclock.xiaozhi.ConcentusOpusCodec
 import com.zyyme.workdayalarmclock.xiaozhi.OpusEncoderApi
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiChime
+import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.OutputStream
@@ -39,13 +40,14 @@ import java.util.concurrent.locks.LockSupport
  *
  * 麦克风策略：
  * - 小智自己的采集（待机唤醒 / 会话）在跑时，直接从它的采集线程旁路拿 PCM（同一份处理后的音频）；
- * - 没有任何小智采集时（比如语音唤醒没开、也没在对话），用「小智设置里的麦克风配置」
- *   （麦克风降噪 / 自动增益 / AI降噪，不是语音唤醒那套配置）临时开一个采集兜底；
+ * - 没有任何小智采集时（比如语音唤醒没开、也没在对话），用「WoMic麦克风设置」里的
+ *   麦克风配置（功能开关 / 麦克风降噪 / 自动增益 / AI降噪，不是小智那套配置）临时开一个兜底；
  * - 小智要开麦前先调 [yieldMicForXiaozhiCapture] 把兜底麦让出来，小智采集结束后自动接回。
  *
  * 采样率 / Opus 带宽：
  * - 小智采集被旁路时是它自己的 16kHz PCM，直接按 16k Opus 编码（8kHz 带宽）；
  * - 兜底采集默认 48kHz，直接按 48k Opus 编码（叮咚Play 麦克风只能 16k，走 16k 兜底）；
+ *   开了 AI 降噪时兜底也走 16k（GTCRN 只支持 16k），同样按 16k 编码
  * - 流中途切换源就换对应编码器，seq/时间戳连续，PC 端 Opus 解码器可无缝切带宽。
  *
  * 发送节拍自适应：
@@ -850,9 +852,10 @@ object WomicMicServer {
     }
 
     /**
-     * 没有小智采集在跑时才开兜底麦：48kHz 单声道 PCM16，音质到全频带。
-     * 麦克风降噪 / 自动增益照小智设置里的麦克风配置（不碰语音唤醒专属配置）；
-     * AI降噪模型是 16k 的，48k 兜底采集用不了，跳过并打一行日志。
+     * 没有小智采集在跑时才开兜底麦：默认 48kHz 单声道 PCM16，音质到全频带；
+     * 叮咚Play 只能 16k；AI 降噪开着且模型就绪时也走 16k（GTCRN 只吃 16k）。
+     * 麦克风降噪 / 自动增益 / AI降噪照 WoMic麦克风设置（独立于小智那套配置）；
+     * AI 降噪需要先预热插件里的模型，失败时本次按不降噪采集并打日志。
      */
     private fun startFallbackIfNeeded() {
         synchronized(micLock) {
@@ -870,13 +873,20 @@ object WomicMicServer {
                 scheduleFallback(500L)
                 return
             }
-            val denoise = MeSettings.isXiaozhiMicDenoise(ctx)
-            val autoGain = MeSettings.isXiaozhiAutoGain(ctx)
-            if (MeSettings.isXiaozhiAiDenoise(ctx)) {
-                log("WoMic：兜底采集暂不启用 AI降噪，本次忽略")
+            val denoise = MeSettings.isWomicMicDenoise(ctx)
+            val autoGain = MeSettings.isWomicMicAutoGain(ctx)
+            val aiDenoise = if (MeSettings.isWomicMicAiDenoise(ctx)) {
+                VoiceWakeBridge.prepareDenoise(ctx).also { ok ->
+                    if (!ok) {
+                        log("WoMic：AI降噪不可用（${VoiceWakeBridge.errorMessage() ?: "未知原因"}），本次按不降噪采集")
+                    }
+                }
+            } else {
+                false
             }
-            // 叮咚Play（Intelcht_mrd）麦克风 HAL 只能出 16k，跟 /aac 那边同一个判断
-            val fallbackRate = if (Build.MANUFACTURER + Build.MODEL == "Intelcht_mrd") {
+            // 叮咚Play（Intelcht_mrd）麦克风 HAL 只能出 16k，跟 /aac 那边同一个判断；
+            // AI 降噪模型也只支持 16k，开了就统一走 16k 采集
+            val fallbackRate = if (aiDenoise || Build.MANUFACTURER + Build.MODEL == "Intelcht_mrd") {
                 TAP_RATE
             } else {
                 FALLBACK_RATE
@@ -886,6 +896,7 @@ object WomicMicServer {
                 sampleRate = fallbackRate,
                 denoise = denoise,
                 autoGain = autoGain,
+                aiDenoise = aiDenoise,
                 onPcm = { samples, length -> onFallbackPcm(samples, length, fallbackRate) },
                 onError = { message ->
                     log("WoMic：$message")
@@ -895,11 +906,19 @@ object WomicMicServer {
             )
             if (created.start()) {
                 fallbackCapture = created
-                log("WoMic：${fallbackRate / 1000}k 兜底麦克风已就绪（小智麦克风配置：降噪=$denoise 自动增益=$autoGain）")
+                log(
+                    "WoMic：${fallbackRate / 1000}k 兜底麦克风已就绪" +
+                            "（WoMic麦克风设置：降噪=$denoise 自动增益=$autoGain AI降噪=$aiDenoise）"
+                )
             } else {
                 restoreFallbackAudioModeLocked()
             }
         }
+    }
+
+    /** WoMic 兜底采集是否正在用 AI 降噪（XiaozhiAssistant 释放降噪模型前要看一眼） */
+    fun isFallbackAiDenoiseActive(): Boolean = synchronized(micLock) {
+        fallbackCapture?.isAiDenoise == true
     }
 
     /** 兜底采集运行中意外停止（读失败等）：清掉引用，还需要发就稍后重开 */
