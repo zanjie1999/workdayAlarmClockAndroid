@@ -127,6 +127,7 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
     private const val SCREEN_INPUT_DESCRIPTION = """往清单里某一条输入框填文字。id 必须是最近一次 self.screen.dump 里类型是 input 的那条序号。
 text 是完整要填的内容，会覆盖输入框原有内容；传空字符串清空输入框。
 密码框也能填，读屏只会显示「有n个字符」，不要试图读取密码内容。
+填完要搜索/提交时用 self.screen.key 的 enter。
 填完界面可能会变，要继续操作先重新 dump。"""
 
     /** 滚动工具说明 */
@@ -136,8 +137,9 @@ direction 只填 up 或 down（down 是往后翻，看下面的内容）。
 
     /** 全局按键工具说明 */
     private const val SCREEN_KEY_DESCRIPTION = """按系统按键，不需要序号：
-back 返回、home 回桌面、recents 打开多任务
-用户说「返回」「退出去」「回到桌面」「看后台」时用它，不要去屏幕上找返回按钮。"""
+back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜索
+用户说「返回」「回到桌面」「看后台」时用它，不要去屏幕上找返回按钮。
+填完输入框要提交/搜索时用 enter。"""
 
     /**
      * 处理一条 MCP 请求，返回要发回去的 JSON；返回 null 表示不用回（通知类消息）。
@@ -444,7 +446,7 @@ back 返回、home 回桌面、recents 打开多任务
     private fun screenKeyTool(): JSONObject {
         val keyProperty = JSONObject()
             .put("type", "string")
-            .put("description", "back 返回、home 回桌面、recents 多任务")
+            .put("description", "back 返回、home 回桌面、recents 多任务、enter 回车/搜索")
         return JSONObject()
             .put("name", TOOL_SCREEN_KEY)
             .put("description", SCREEN_KEY_DESCRIPTION)

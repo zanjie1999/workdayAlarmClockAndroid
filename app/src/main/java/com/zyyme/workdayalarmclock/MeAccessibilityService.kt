@@ -333,17 +333,20 @@ class MeAccessibilityService : AccessibilityService() {
         return error ?: result ?: notFound(index)
     }
 
-    /** back / home / recents 这类全局动作，不依赖屏幕上的任何节点 */
+    /**
+     * back / home / recents / enter 这类按键，不依赖屏幕上找到的节点（enter 例外，要看输入焦点）。
+     */
     fun performGlobalKey(name: String): String {
+        val key = name.trim().lowercase()
+        if (key == "enter") return pressEnterKey()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN) {
             return "系统版本太低，不支持全局动作"
         }
-        val key = name.trim().lowercase()
         val action = when (key) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
-            else -> return "不支持的按键：$name（只认 back / home / recents）"
+            else -> return "不支持的按键：$name（只认 back / home / recents / enter）"
         }
         if (!performGlobalAction(action)) return "执行失败：系统拒绝了 $key"
         return when (key) {
@@ -351,6 +354,25 @@ class MeAccessibilityService : AccessibilityService() {
             "home" -> "已回到桌面"
             else -> "已打开多任务"
         }
+    }
+
+    /**
+     * 发送回车/输入法完成键。
+     * 只有 Android 11+ 有 ACTION_IME_ENTER；老系统没有能发送按键的无障碍接口，直接报不支持。
+     */
+    private fun pressEnterKey(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "系统版本太低，不支持无障碍回车（需要 Android 11 及以上）"
+        }
+        clearNodeCache()
+        val focused = rootInActiveWindow
+            ?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null &&
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) {
+            return "已按回车"
+        }
+        return "发送回车失败：当前没有输入焦点"
     }
 
     /**
