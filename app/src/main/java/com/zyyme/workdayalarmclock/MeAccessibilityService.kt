@@ -326,6 +326,7 @@ class MeAccessibilityService : AccessibilityService() {
     private fun forEachActionable(
         visitor: (index: Int, node: AccessibilityNodeInfo, mainText: String, bounds: Rect) -> Boolean
     ): String? {
+        clearNodeCache()
         val root = rootInActiveWindow
             ?: return "rootInActiveWindow 为 null（辅助功能没连上，或当前没有可交互窗口）"
         val rootBounds = Rect().also { root.getBoundsInScreen(it) }
@@ -363,6 +364,28 @@ class MeAccessibilityService : AccessibilityService() {
         walk(root, null)
         root.recycle()
         return if (index == 0) "当前界面没有找到可点的节点" else null
+    }
+
+    /**
+     * 清掉系统给本服务维护的无障碍节点缓存。
+     * 服务配置了 packageNames 只收设置页/安装器事件，别的应用滑动时内容变化事件进不来，
+     * 框架节点缓存不会失效，读屏会一直读到旧界面，所以每次遍历前主动清一次。
+     * Android 13 起用公开的 AccessibilityService.clearCache()，更老的系统反射隐藏的
+     * AccessibilityInteractionClient.clearCache()；清不掉只打日志，不影响后续读取。
+     */
+    private fun clearNodeCache() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                javaClass.getMethod("clearCache").invoke(this)
+            } else {
+                val clientClass =
+                    Class.forName("android.view.accessibility.AccessibilityInteractionClient")
+                val client = clientClass.getMethod("getInstance").invoke(null)
+                clientClass.getMethod("clearCache").invoke(client)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "清无障碍节点缓存失败：$e")
+        }
     }
 
     private fun clickNode(node: AccessibilityNodeInfo, mainText: String): String {

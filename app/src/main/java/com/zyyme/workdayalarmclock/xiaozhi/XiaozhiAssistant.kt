@@ -46,7 +46,7 @@ object XiaozhiAssistant {
     /** 切了通话模式但没有蓝牙时，等路由稳定再放提示音的延时 */
     private const val WAKE_CHIME_ROUTE_SETTLE_MS = 300L
     /** 读屏动作（点/滚/按键）之后到再读屏之间至少等这么久，等界面切换/动画稳定 */
-    private const val SCREEN_SETTLE_MS = 3000L
+    private const val SCREEN_SETTLE_MS = 2000L
 
     // ---- 说话打断：播报期间靠音量突增判「有人在说话」 ----
     /** 判定窗口（帧），每帧 = 一次 read = 20ms */
@@ -839,7 +839,7 @@ object XiaozhiAssistant {
             // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
             allowScreen = MeAccessibilityService.isRunning,
             screenDump = {
-                // 刚点完/滚完/按完马上读屏，读到的多半还是旧界面；等满 3 秒再读
+                // 刚点完/滚完/按完马上读屏，读到的多半还是旧界面；等满 2 秒再读
                 val elapsed = SystemClock.uptimeMillis() - lastScreenActionAt
                 val wait = SCREEN_SETTLE_MS - elapsed
                 if (lastScreenActionAt != 0L && wait > 0) {
