@@ -80,6 +80,13 @@ android {
 
 def targetOutputDir = new File(rootDir, "app/release")
 
+// 一次按顺序编译 full / x86 / arm7 三个架构的 release 包
+tasks.register("assembleAllRelease") {
+    group = "build"
+    description = "编译三个架构的 release 包（full / x86 / arm7）"
+    dependsOn "assembleFullRelease", "assembleX86Release", "assembleArm7Release"
+}
+
 afterEvaluate {
     android.applicationVariants.all { variant ->
         def variantName = variant.name

@@ -325,6 +325,7 @@ http://设备IP:8880/abc/brightness
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/4f2e3bab-e0a3-4fd2-ac13-a916f0bc8a62" />
 
 左右可以翻页，上下可以移动光标，确认可以播放，这样哪怕是播放默认的歌单，在随机后也能看到待播放的音乐  
+为了照护没有音量键的按键机，按键机上 * 键音量减，# 键音量加  
 
 
 ### 无屏设备模式

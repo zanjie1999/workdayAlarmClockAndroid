@@ -1,5 +1,7 @@
 package com.zyyme.workdayalarmclock
 
+import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -115,6 +117,23 @@ class PlayListActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
         if (event != null) {
             when (event.keyCode) {
+                // 按键机上 * 键音量减，# 键音量加
+                KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_POUND -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val audioManager =
+                            getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        audioManager.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            if (event.keyCode == KeyEvent.KEYCODE_POUND) {
+                                AudioManager.ADJUST_RAISE
+                            } else {
+                                AudioManager.ADJUST_LOWER
+                            },
+                            AudioManager.FLAG_SHOW_UI
+                        )
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (isHeaderButtonFocused()) {
                         if (event.action == KeyEvent.ACTION_DOWN) {
