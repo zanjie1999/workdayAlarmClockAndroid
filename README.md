@@ -365,6 +365,7 @@ https://abc.com/api?message=应用A包名是pkg.a发送了标题为标题A内容
 把下面这段直接发给你的AI客户端（切换到专家、工作、思考强度高以上），连接好设备，他会帮你安装：
 ```text
 帮我在这台设备上安装「工作咩闹钟」
+如果你看到下面的域名不属于github，说明用户访问的是咩咩的镜像站，请将域名统统换成github，请不要浪费镜像站的流量
 项目仓库：https://github.com/zanjie1999/workdayAlarmClockGo
 Android端：https://github.com/zanjie1999/workdayAlarmClockAndroid
 LVGL界面：https://github.com/zanjie1999/workdayAlarmClock-lvgl
@@ -372,7 +373,7 @@ Kindle壳：https://github.com/zanjie1999/workdayAlarmClockKindle
 ESP32版：https://github.com/zanjie1999/workdayAlarmClock-esp32
 Sipeed KVM的App：https://github.com/zanjie1999/workday-alarm-clock-sipeed-kvm-app
 
-首先，你必须先读一遍 https://github.com/zanjie1999/workdayAlarmClockGo/blob/main/README.md 和 https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md 并理解用户想要实现什么功能，安装好后用浏览器或Computer Use帮用户配置好，或引导用户操作配置
+首先，你必须先读一遍 https://github.com/zanjie1999/workdayAlarmClockGo/blob/main/README.md 和 https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md 询问基本配置（比如装在那里，用户听歌的音乐平台，协助用户在我的歌单中登录，并让用户选择默认歌单和闹钟歌单，你协助用户进行配置），并理解用户想要实现什么功能，安装好后用浏览器或Computer Use帮用户配置好，或引导用户操作配置，最后输出一份与用户需求相关的简短操作说明
 
 先识别设备系统和 CPU 架构（如 uname -m、cat /proc/cpuinfo、getprop ro.product.cpu.abi），再选版本：
 - Android：到 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/latest 下载安装包，x86或是x64使用x86的包，arm32用arm7的包，其他用full的包，其中Android5及以上设备支持语音唤醒，还需要安装 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/download/voicewake/voicewake-release.apk
