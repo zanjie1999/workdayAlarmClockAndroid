@@ -1,14 +1,20 @@
 package com.zyyme.workdayalarmclock
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
@@ -94,6 +100,7 @@ class MeAccessibilityService : AccessibilityService() {
     private var lastClickTime = 0L
     private var lastClickText: String? = null
     private var lastApActionTime = 0L
+    private var backButtonView: View? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -662,6 +669,8 @@ class MeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Log.d(TAG, "onServiceConnected：辅助功能已连接")
+        addBackButton()
         // 开机开热点时设置页可能已经打开、事件也发完了，这里补点一次
         if (System.currentTimeMillis() < apTaskDeadline) {
             Handler(Looper.getMainLooper()).postDelayed({ handleSettings() }, 1500L)
@@ -684,13 +693,72 @@ class MeAccessibilityService : AccessibilityService() {
         MeUpdater.openInstallPermissionSettings(this)
     }
 
+    /**
+     * 屏幕左上角贴一个 10dp 全透明按钮，点一下返回。
+     * 用 TYPE_ACCESSIBILITY_OVERLAY，不用申请悬浮窗权限；API 22 以下没有这个窗口类型，不显示。
+     */
+    private fun addBackButton() {
+        if (backButtonView != null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
+            Log.d(TAG, "系统版本低于 5.1，不显示悬浮返回按钮")
+            return
+        }
+        val size = (15 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val view = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener {
+                Log.d(TAG, "悬浮返回按钮被点击")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            setOnLongClickListener {
+                Log.d(TAG, "悬浮返回按钮被长按")
+                performGlobalAction(GLOBAL_ACTION_RECENTS)
+                true
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        try {
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(view, params)
+            backButtonView = view
+            Log.d(TAG, "悬浮返回按钮已添加，尺寸 ${size}px")
+        } catch (e: Exception) {
+            Log.w(TAG, "添加悬浮返回按钮失败：$e")
+        }
+    }
+
+    private fun removeBackButton() {
+        val view = backButtonView ?: return
+        backButtonView = null
+        try {
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(view)
+        } catch (e: Exception) {
+            Log.w(TAG, "移除悬浮返回按钮失败：$e")
+        }
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        Log.d(TAG, "onUnbind：辅助功能已断开")
         instance = null
+        removeBackButton()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        Log.d(TAG, "onDestroy：辅助功能已销毁")
         instance = null
+        removeBackButton()
         super.onDestroy()
     }
 }
