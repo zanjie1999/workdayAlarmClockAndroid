@@ -4,12 +4,34 @@
 
 [workdayAlarmClockGo](https://github.com/zanjie1999/workdayAlarmClockGo)的Android服务端
 
-可以在每次在设定的网抑云歌单中随机播放指定分钟时长（默认4分钟大约1~2首）的音乐作为闹钟铃声，在全部播过一遍之前不会重复，  
-另外可以作为网抑云音乐播放器使用，随机播放永不重复，实现除语音助手外的智能音响应有的功能，部分vip也歌曲能放，吊打小爱音响！  
-其实是重构了6年前(2017)的一个Python3写的小程序
+工作日闹钟（法定节假日、调休、大小周、指定日期等规则）｜小智AI语音助手｜网易云音乐、QQ音乐、酷狗音乐与网络电台｜局域网音视频串流（电脑音箱 / 麦克风 / 显示器、全屋同步播放）｜WebDAV轻NAS文件管理｜高性能IP摄像头服务｜桌面时钟（用于触屏音箱大屏时钟、用于圆形方形大数字小屏时钟）|静态动态壁纸轮换｜通知转发
 
-本程序用于播放声音和启动程序，只是一个服务端，目标设备是带蓝牙的随身Wifi，全靠Golang写的服务在8080端口的Web服务交互，app本身就是一个控制台，右上角的按钮也可以控制播放，具体你可以自己点点看  
-兼容Android4.0及以上，在Android13开发，用于骁龙210的Android5.1，无需root即可完美运行
+### 技术亮点
+- 基于 Go 实现跨平台服务端，另还有Android和LVGL壳。
+- 涉及音频输出适配，包括 ALSA、TinyALSA、GStreamer 等。
+- 局域网音频串流实测端到端延迟最高约 100ms。
+- 3 台性能差距悬殊，不同系统，不同CPU架构的设备连续播放 1.5 小时仍能保持同步。
+- 部分硬件的特殊适配，如 Android 摄像头云台控制，音箱LED灯板等。
+
+### 这个程序将解决传统闹钟的几个问题：
+1. 在节假日调休的情况下，该响的时候不响不该响的时候响
+2. 闹钟铃声千篇一律，天天一样，容易听腻
+3. 闹钟时间不够长，声音不够大，容易睡过头
+4. 小爱音响断网后闹钟不会响
+5. 闹钟随机音乐不能放我喜欢的歌
+6. 随机播放重复概率过高
+7. 无法设置指定日期的闹钟
+8. 无大小周支持
+
+### 核心功能
+- **灵活的工作日规则**：支持法定节假日、调休补班、大小周等复杂排班规则，自动计算闹钟时间。
+- **个性化音乐闹钟**：支持网易云音乐、QQ音乐、酷狗等音乐播放方式，也能播放网络电台和本地文件，每天可以使用不同的闹钟铃声，让每天从不同的音乐开始。
+- **AI 语音助手**：接入小智 AI（Linux、Android），支持语音唤醒、对话与打断。
+- **跨平台运行**：使用 Go 重构服务端，支持 Linux、Android、Windows、macOS 等多种运行环境，其中 Linux 和 Android 适配最好。
+- **WebDAV 文件管理**：支持通过 WebDAV 管理音乐等文件资源。
+- **局域网音频串流**：将手机、电视盒子等设备变成电脑的网络音箱，支持多设备同步播放。
+- **局域网视频串流**：支持局域网音视频传输及相关设备控制功能。
+- **低资源运行**：针对骁龙 210 等低配置设备进行资源优化，Android 环境内存占用约 47MB。‘
 
 #### 你可以到右侧release中下载安装包
 授权root权限或是开启辅助功能权限都可以自动完成更新  
@@ -338,7 +360,36 @@ https://abc.com/api?message=应用A包名是pkg.a发送了标题为标题A内容
 如果 URL 中没有 `=`，则继续将默认的“标题：内容”格式直接拼在 URL 末尾
 
 
-## 使用用法
+## 如何安装
+### 如果你什么都不会
+把下面这段直接发给你的AI客户端（切换到专家、工作、思考强度高以上），连接好设备，他会帮你安装：
+```text
+帮我在这台设备上安装「工作咩闹钟」
+项目仓库：https://github.com/zanjie1999/workdayAlarmClockGo
+Android端：https://github.com/zanjie1999/workdayAlarmClockAndroid
+LVGL界面：https://github.com/zanjie1999/workdayAlarmClock-lvgl
+Kindle壳：https://github.com/zanjie1999/workdayAlarmClockKindle
+ESP32版：https://github.com/zanjie1999/workdayAlarmClock-esp32
+Sipeed KVM的App：https://github.com/zanjie1999/workday-alarm-clock-sipeed-kvm-app
+
+首先，你必须先读一遍 https://github.com/zanjie1999/workdayAlarmClockGo/blob/main/README.md 和 https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md 并理解用户想要实现什么功能，安装好后用浏览器或Computer Use帮用户配置好，或引导用户操作配置
+
+先识别设备系统和 CPU 架构（如 uname -m、cat /proc/cpuinfo、getprop ro.product.cpu.abi），再选版本：
+- Android：到 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/latest 下载安装包，x86或是x64使用x86的包，arm32用arm7的包，其他用full的包，其中Android5及以上设备支持语音唤醒，还需要安装 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/download/voicewake/voicewake-release.apk
+- Linux先看是不是特殊设备：Kindle → workdayAlarmClock-linux-arm-kindle；作业帮词典笔/辅导机 → workdayAlarmClock-linux-arm-zyb；有道听力宝/词典笔 → workdayAlarmClock-linux-arm-youdao；任你说/RNS 音箱 → workdayAlarmClock-linux-mipsle-rns，这些作者已经预先编译好了
+- Linux：先看设备有没有 aplay、arecord、amixer 这些命令，如果有，可以直接使用 https://github.com/zanjie1999/workdayAlarmClockGo/releases/latest 中对应架构的linux二进制文件，如果没有，需要使用内置的alsa支持，则需要开启cgo带alsa编译
+- 其他平台：到 https://github.com/zanjie1999/workdayAlarmClockGo/releases/latest 找对应的二进制文件或者直接编译
+
+Android 用 adb install -r 安装 apk，如果没有adb，或是设备无法安装app，可以尝试将app放到系统分区
+下载后在合适的位置创建一个名为 workdayAlarmClock 的目录，把二进制文件放到目录中，不要修改文件名，可以写一个脚本，先cd切换到当前目录再运行，所有的配置和文件会保存在启动时目录
+Linux 下载后 chmod +x，后台运行用：./workdayAlarmClock-linux-xxx </dev/null >/dev/null 2>&1 &
+Android之外的系统，如果需要图形界面时再装 LVGL：把LVGL二进制放到 workdayAlarmClock/lvgl/ 下并重命名为 wac，运行 wac 时会根据环境变量启动主程序，具体可以看lvgl仓库的README.md
+启动后在浏览器打开 http://设备IP:8080 配置
+
+不要安装与设备架构不匹配的版本，如果拿不到设备信息或权限，先告诉用户设备型号和系统信息
+```
+
+### 手动安装
 在右边Releases下载apk安装：  
 `app-full` 通常用这个就行  
 `x86` 例如叮咚play，F503A平板等Intel CPU的设备  
