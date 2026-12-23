@@ -11,7 +11,7 @@ import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeSettings
-import com.zyyme.workdayalarmclock.xiaozhi.ConcentusOpusCodec
+import com.zyyme.workdayalarmclock.xiaozhi.OpusCodec
 import com.zyyme.workdayalarmclock.xiaozhi.OpusEncoderApi
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiChime
@@ -629,14 +629,14 @@ object WomicMicServer {
             fun emit(frame: PcmFrame) {
                 val samples = frame.samples
                 val encoder = if (frame.sampleRate == FALLBACK_RATE) {
-                    encoder48 ?: ConcentusOpusCodec.createEncoder(
+                    encoder48 ?: OpusCodec.createEncoder(
                         sampleRate = FALLBACK_RATE,
                         channels = 1,
                         bitrate = FALLBACK_BITRATE,
                         complexity = OPUS_COMPLEXITY
                     ).also { encoder48 = it }
                 } else {
-                    encoder16 ?: ConcentusOpusCodec.createEncoder(
+                    encoder16 ?: OpusCodec.createEncoder(
                         sampleRate = TAP_RATE,
                         channels = 1,
                         bitrate = TAP_BITRATE,

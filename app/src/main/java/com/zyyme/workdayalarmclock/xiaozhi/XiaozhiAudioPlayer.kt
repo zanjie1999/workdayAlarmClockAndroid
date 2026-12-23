@@ -49,7 +49,7 @@ class XiaozhiAudioPlayer(
 
     fun start() {
         if (running.getAndSet(true)) return
-        decoder = ConcentusOpusCodec.createDecoder(sampleRate)
+        decoder = OpusCodec.createDecoder(sampleRate)
         frameSamples = sampleRate * XiaozhiProtocol.FRAME_DURATION_MS / 1000
         val created = createTrack()
         if (created == null) {

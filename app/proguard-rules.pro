@@ -29,6 +29,8 @@
 # 小智AI：WebSocket 与 Opus 都靠反射/动态加载，不能混淆
 -keep class org.java_websocket.** { *; }
 -keep class io.github.jaredmdobson.concentus.** { *; }
+# libopus 的 JNI 函数名带类名，这个类不能被混淆改名
+-keep class com.zyyme.workdayalarmclock.xiaozhi.NativeOpusCodec { *; }
 -dontwarn org.slf4j.**
 -dontwarn io.github.jaredmdobson.concentus.**
 -dontwarn org.java_websocket.**

@@ -186,7 +186,7 @@ class XiaozhiAudioCapture(
         if (encode) {
             // 编码器整个实例生命周期只建一个：摘下/挂回只动编码线程，不碰它，
             // 免得「线程还卡在 ws.send 上、编码器已经被 release」这种竞态
-            encoder = ConcentusOpusCodec.createEncoder(complexity = ENCODE_COMPLEXITY)
+            encoder = OpusCodec.createEncoder(complexity = ENCODE_COMPLEXITY)
             startEncoderChain()
         }
         captureThread = Thread({ captureLoop(recorder) }, "xiaozhi-capture").apply { start() }
@@ -209,7 +209,7 @@ class XiaozhiAudioCapture(
         clearSegments()
         if (encoder == null) {
             // 待机监听那个实例没建编码器，会话要复用它时现补一个
-            encoder = ConcentusOpusCodec.createEncoder(complexity = ENCODE_COMPLEXITY)
+            encoder = OpusCodec.createEncoder(complexity = ENCODE_COMPLEXITY)
         }
         startEncoderChain()
     }
