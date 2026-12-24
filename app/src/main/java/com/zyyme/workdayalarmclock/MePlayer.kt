@@ -55,6 +55,13 @@ class MePlayer(
     private var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
     private var pcmScratch = ShortArray(4096)
 
+    // 播放响度 → 云米灯环；非云米设备时 ledOn=false，下面整条逻辑都不执行
+    private val ledOn = MeViomiLed.available
+    private var ledSum = 0L
+    private var ledSamples = 0
+    private var ledNeedSamples = 0
+    @Volatile private var ledLastCount = -1
+
     init {
         thread.start()
     }
@@ -65,6 +72,7 @@ class MePlayer(
 
     fun pause() {
         playing = false
+        stopLed()
     }
 
     fun seekTo(ms: Int) {
@@ -222,6 +230,7 @@ class MePlayer(
                     if (count > 0 && (channels == 1 || channels == 2)) {
                         val frames = count / channels
                         if (frames > 0) {
+                            if (ledOn) feedLed(pcmScratch, count)
                             eq.process(pcmScratch, frames, channels)
                             writeSamples(pcmScratch, frames * channels)
                         }
@@ -254,6 +263,7 @@ class MePlayer(
         } catch (e: Exception) {
             if (!released) listener.onError(this, e.message ?: "播放失败")
         } finally {
+            stopLed()
             try {
                 audioTrack?.release()
             } catch (_: Exception) {
@@ -330,6 +340,7 @@ class MePlayer(
                 if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
             } else {
                 if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
+                stopLed()
             }
             val v = volume
             if (v != appliedVolume) {
@@ -416,10 +427,57 @@ class MePlayer(
         }
     }
 
+    /**
+     * 播放响度跟灯：累计一小段 PCM 的平均振幅（再乘当前播放音量），
+     * 约每 1/12 秒算一次亮灯颗数，只有颗数变化才去写 sysfs。
+     * 隔一个采样点取一个，省一半循环；只用整数累加，不做 RMS/log。
+     */
+    private fun feedLed(pcm: ShortArray, count: Int) {
+        if (!playing) return
+        val sr = sampleRate
+        val ch = channels
+        if (sr <= 0 || ch <= 0) return
+        if (ledNeedSamples <= 0) ledNeedSamples = (sr * ch / 24).coerceAtLeast(32)
+        var i = 0
+        while (i < count) {
+            val v = pcm[i].toInt()
+            ledSum += if (v < 0) -v else v
+            ledSamples++
+            i += 2
+        }
+        if (ledSamples < ledNeedSamples) return
+        val mean = ledSum.toFloat() / ledSamples * volume
+        ledSum = 0L
+        ledSamples = 0
+        val lit = (mean / LED_FULL_MEAN * MeViomiLed.HALF_COUNT).toInt()
+            .coerceIn(0, MeViomiLed.HALF_COUNT)
+        if (lit != ledLastCount) {
+            ledLastCount = lit
+            MeViomiLed.setBothEnds(lit, LED_R, LED_G, LED_B)
+        }
+    }
+
+    /** 熄灭响度灯（只在自己点亮过时写一次，随后是空操作） */
+    private fun stopLed() {
+        if (ledOn && ledLastCount > 0) {
+            ledLastCount = 0
+            MeViomiLed.setBothEnds(0, LED_R, LED_G, LED_B)
+        }
+    }
+
     private fun sleepQuietly(ms: Long) {
         try {
             Thread.sleep(ms)
         } catch (_: InterruptedException) {
         }
+    }
+
+    private companion object {
+        const val LED_R = 81
+        const val LED_G = 167
+        const val LED_B = 249
+
+        /** 平均振幅 × 音量 达到这个值（约满幅 25%）时两侧 6 颗全亮 */
+        const val LED_FULL_MEAN = 8192f
     }
 }
