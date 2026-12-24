@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -25,16 +26,17 @@ class PlayerEq(initialSettings: Settings) {
         val enabled: Boolean,
         val bands: List<Band>,
         val preamp: Double,
+        val loudness: Boolean,
         val virtualBass: Double,
         val virtualBassFreq: Double
     ) {
-        /** 和 Go 的 rebuildLocked 一致：全 0dB 且无虚拟低音等价于关闭 */
+        /** 和 Go 的 rebuildLocked 一致：全 0dB 且无虚拟低音、无响度均衡等价于关闭 */
         val active: Boolean
-            get() = enabled && (preamp != 0.0 || virtualBass > 0.0 || bands.any { bandActive(it) })
+            get() = enabled && (preamp != 0.0 || loudness || virtualBass > 0.0 || bands.any { bandActive(it) })
 
         companion object {
             /** 未收到配置或解析失败时使用的关闭状态 */
-            val OFF = Settings(false, emptyList(), 0.0, 0.0, 0.0)
+            val OFF = Settings(false, emptyList(), 0.0, false, 0.0, 0.0)
 
             fun parse(json: String): Settings? {
                 return try {
@@ -58,6 +60,7 @@ class PlayerEq(initialSettings: Settings) {
                         o.optBoolean("enabled", false),
                         bands,
                         num(o, "preamp", 0.0),
+                        o.optBoolean("loudness", false),
                         num(o, "virtualBass", 0.0),
                         num(o, "virtualBassFreq", 0.0)
                     )
@@ -223,9 +226,59 @@ class PlayerEq(initialSettings: Settings) {
         }
     }
 
+    private class LoudnessEq {
+        val shelfL = Biquad()
+        val shelfR = Biquad()
+        val hpL = Biquad()
+        val hpR = Biquad()
+        var blockFrames = 1
+
+        fun setCoeffs(sampleRate: Double) {
+            // ITU-R BS.1770 / EBU R128 的 K 加权 pre-filter：38Hz 高通 + 1.7kHz 处 +4dB 高频 shelf
+            val shelf = Band("highshelf", 1681.97, 4.0, 0.7071)
+            val hp = Band("highpass", 38.135, 0.0, 0.5003)
+            shelfL.setCoeffs(shelf, sampleRate)
+            shelfR.setCoeffs(shelf, sampleRate)
+            hpL.setCoeffs(hp, sampleRate)
+            hpR.setCoeffs(hp, sampleRate)
+            blockFrames = max(1, Math.round(LOUD_BLOCK_SEC * sampleRate).toInt())
+        }
+    }
+
+    private class LoudState {
+        val shelfL = FilterState()
+        val shelfR = FilterState()
+        val hpL = FilterState()
+        val hpR = FilterState()
+        /** 热路径逐采样累加，必须用 Float */
+        var blockSum = 0f
+        var blockFrames = 0
+        val ring = FloatArray(LOUD_BLOCKS)
+        var ringIdx = 0
+        var filled = 0
+        /** 只在每 100ms 块结束时更新，Double 够用且不影响热路径 */
+        var gainDb = 0.0
+        var gain = 1f
+        var step = 0f
+
+        fun clear() {
+            shelfL.clear(); shelfR.clear(); hpL.clear(); hpR.clear()
+            blockSum = 0f
+            blockFrames = 0
+            java.util.Arrays.fill(ring, 0f)
+            ringIdx = 0
+            filled = 0
+            gainDb = 0.0
+            gain = 1f
+            step = 0f
+        }
+    }
+
     private var filters: Array<Filter> = emptyArray()
     private var bassState = BassState()
     private var bass: VirtualBass? = null
+    private var loudState = LoudState()
+    private var loud: LoudnessEq? = null
     private var preampF = 1f
     private var activeFlag = false
     private var rate = 48000.0
@@ -256,6 +309,7 @@ class PlayerEq(initialSettings: Settings) {
     fun reset() {
         java.util.Arrays.fill(bandState, 0f)
         bassState.clear()
+        loudState.clear()
     }
 
     private fun rebuild() {
@@ -264,6 +318,7 @@ class PlayerEq(initialSettings: Settings) {
             activeFlag = false
             filters = emptyArray()
             bass = null
+            loud = null
             return
         }
         val bands = s.bands
@@ -288,14 +343,22 @@ class PlayerEq(initialSettings: Settings) {
             )
             bassObj.setCoeffs(freq, rate)
         }
-        if (built.isEmpty() && preamp == 1.0 && bassObj == null) {
+        // 响度均衡：接在三段 EQ 和虚拟低音之后，按处理后的实际响度拉回目标值
+        var loudObj: LoudnessEq? = null
+        if (s.loudness) {
+            loudObj = LoudnessEq()
+            loudObj.setCoeffs(rate)
+        }
+        if (built.isEmpty() && preamp == 1.0 && bassObj == null && loudObj == null) {
             filters = emptyArray()
             bass = null
+            loud = null
             activeFlag = false
             return
         }
         filters = built.toTypedArray()
         bass = bassObj
+        loud = loudObj
         preampF = preamp.toFloat()
         activeFlag = true
     }
@@ -311,7 +374,7 @@ class PlayerEq(initialSettings: Settings) {
 
     /**
      * 原地处理交错 16bit PCM。channels 为 1 或 2。
-     * 逻辑与 Go Process 一致：preamp -> 虚拟低音 -> 各非 0dB 频段 -> softLimit。
+     * 逻辑与 Go Process 一致：preamp -> 虚拟低音 -> 各非 0dB 频段 -> 响度均衡 -> softLimit。
      */
     fun process(samples: ShortArray, frames: Int, channels: Int) {
         if (!activeFlag) return
@@ -397,8 +460,12 @@ class PlayerEq(initialSettings: Settings) {
             }
         }
 
-        // 4) 写回：有虚拟低音时先过 softLimit，统一四舍五入
-        if (bassObj != null) {
+        // 4) 响度均衡：K 加权测处理后响度，慢速把增益拉回目标
+        val loudObj = loud
+        if (loudObj != null) processLoudness(loudObj, buf, frames, channels)
+
+        // 5) 写回：有虚拟低音或响度均衡时先过 softLimit，统一四舍五入
+        if (bassObj != null || loudObj != null) {
             var i = 0
             while (i < n) {
                 var v = buf[i]
@@ -520,6 +587,96 @@ class PlayerEq(initialSettings: Settings) {
         st.post.x1 = px1; st.post.x2 = px2; st.post.y1 = py1; st.post.y2 = py2
         st.dcX = dcX; st.dcY = dcY; st.env = env
     }
+
+    /** 响度均衡整块处理：K 加权测 200ms 窗口响度，平滑把增益拉回 -9 LUFS */
+    private fun processLoudness(loud: LoudnessEq, buf: FloatArray, frames: Int, channels: Int) {
+        val shelfL = loud.shelfL
+        val shelfR = loud.shelfR
+        val hpL = loud.hpL
+        val hpR = loud.hpR
+        val st = loudState
+
+        val sl0 = shelfL.b0; val sl1 = shelfL.b1; val sl2 = shelfL.b2; val sla1 = shelfL.a1; val sla2 = shelfL.a2
+        val hl0 = hpL.b0; val hl1 = hpL.b1; val hl2 = hpL.b2; val hla1 = hpL.a1; val hla2 = hpL.a2
+        val sr0 = shelfR.b0; val sr1 = shelfR.b1; val sr2 = shelfR.b2; val sra1 = shelfR.a1; val sra2 = shelfR.a2
+        val hr0 = hpR.b0; val hr1 = hpR.b1; val hr2 = hpR.b2; val hra1 = hpR.a1; val hra2 = hpR.a2
+
+        val sstL = st.shelfL
+        val hstL = st.hpL
+        val sstR = st.shelfR
+        val hstR = st.hpR
+        var slx1 = sstL.x1; var slx2 = sstL.x2; var sly1 = sstL.y1; var sly2 = sstL.y2
+        var hlx1 = hstL.x1; var hlx2 = hstL.x2; var hly1 = hstL.y1; var hly2 = hstL.y2
+        var srx1 = sstR.x1; var srx2 = sstR.x2; var sry1 = sstR.y1; var sry2 = sstR.y2
+        var hrx1 = hstR.x1; var hrx2 = hstR.x2; var hry1 = hstR.y1; var hry2 = hstR.y2
+
+        val stereo = channels == 2
+        val blockFrames = loud.blockFrames
+        var f = 0
+        while (f < frames) {
+            val p = if (stereo) f + f else f
+            val xl = buf[p]
+            // K 加权：highshelf -> highpass
+            val sl = sl0 * xl + sl1 * slx1 + sl2 * slx2 - sla1 * sly1 - sla2 * sly2
+            slx2 = slx1; slx1 = xl; sly2 = sly1; sly1 = sl
+            val yl = hl0 * sl + hl1 * hlx1 + hl2 * hlx2 - hla1 * hly1 - hla2 * hly2
+            hlx2 = hlx1; hlx1 = sl; hly2 = hly1; hly1 = yl
+            var e = yl * yl
+
+            if (stereo) {
+                val xr = buf[p + 1]
+                val sr = sr0 * xr + sr1 * srx1 + sr2 * srx2 - sra1 * sry1 - sra2 * sry2
+                srx2 = srx1; srx1 = xr; sry2 = sry1; sry1 = sr
+                val yr = hr0 * sr + hr1 * hrx1 + hr2 * hrx2 - hra1 * hry1 - hra2 * hry2
+                hrx2 = hrx1; hrx1 = sr; hry2 = hry1; hry1 = yr
+                e += yr * yr
+            }
+            st.blockSum += e
+            st.blockFrames++
+
+            val g = st.gain
+            buf[p] = xl * g
+            if (stereo) buf[p + 1] = buf[p + 1] * g
+            st.gain = g + st.step
+
+            if (st.blockFrames >= blockFrames) updateLoudGain(st, blockFrames)
+            f++
+        }
+
+        sstL.x1 = slx1; sstL.x2 = slx2; sstL.y1 = sly1; sstL.y2 = sly2
+        hstL.x1 = hlx1; hstL.x2 = hlx2; hstL.y1 = hly1; hstL.y2 = hly2
+        sstR.x1 = srx1; sstR.x2 = srx2; sstR.y1 = sry1; sstR.y2 = sry2
+        hstR.x1 = hrx1; hstR.x2 = hrx2; hstR.y1 = hry1; hstR.y2 = hry2
+    }
+
+    /** 一个 100ms 块结束时重算目标增益，并为下一块生成逐采样线性插值 */
+    private fun updateLoudGain(st: LoudState, blockFrames: Int) {
+        if (st.blockFrames == 0) return
+        st.ring[st.ringIdx] = st.blockSum / st.blockFrames
+        st.ringIdx = (st.ringIdx + 1) % LOUD_BLOCKS
+        if (st.filled < LOUD_BLOCKS) st.filled++
+        st.blockSum = 0f
+        st.blockFrames = 0
+
+        var sum = 0f
+        for (i in 0 until st.filled) sum += st.ring[i]
+        // 以满幅 S16(32768) 为 0 dBFS，换算成 LUFS
+        val m = sum.toDouble() / (st.filled * 32768.0 * 32768.0)
+        if (m <= 1e-12) return
+        val lufs = LOUD_REF_OFFSET + 10.0 * log10(m)
+        if (lufs < LOUD_GATE_LUFS) return
+
+        var want = LOUD_TARGET_LUFS - lufs
+        if (want < LOUD_MIN_GAIN_DB) want = LOUD_MIN_GAIN_DB
+        else if (want > LOUD_MAX_GAIN_DB) want = LOUD_MAX_GAIN_DB
+        val stepDb = if (want > st.gainDb) LOUD_RISE_STEP else LOUD_FALL_STEP
+        val diff = want - st.gainDb
+        if (diff > stepDb) st.gainDb += stepDb
+        else if (diff < -stepDb) st.gainDb -= stepDb
+        else st.gainDb = want
+        // 从当前实际增益平滑过渡到新增益，避免块边界出现音量台阶
+        st.step = (10.0.pow(st.gainDb / 20.0).toFloat() - st.gain) / blockFrames
+    }
 }
 
 private fun bandActive(band: PlayerEq.Band): Boolean = band.gain != 0.0 && band.freq > 0.0
@@ -537,3 +694,14 @@ private const val VB_W3_F = 0.6f
 private const val VB_W4_F = 0.3f
 private const val VB_WNORM_F = 1.0f / (VB_W2_F + VB_W3_F + VB_W4_F)
 private const val VB_KNEE_F = 26000f
+
+// 响度均衡参数，与 Go 端 player/eq.go 保持一致
+private const val LOUD_TARGET_LUFS = -9.0
+private const val LOUD_REF_OFFSET = -0.691
+private const val LOUD_GATE_LUFS = -70.0
+private const val LOUD_MIN_GAIN_DB = -12.0
+private const val LOUD_MAX_GAIN_DB = 12.0
+private const val LOUD_BLOCK_SEC = 0.1
+private const val LOUD_BLOCKS = 2
+private const val LOUD_RISE_STEP = 0.3
+private const val LOUD_FALL_STEP = 1.5
