@@ -1013,7 +1013,7 @@ object XiaozhiAssistant {
             XiaozhiStateMachine.State.LISTENING -> {
                 setCaption("聆听中…")
                 MeService.me?.ysSetLedsValue(MeYsLed.TALKING_1, MeYsLed.TALKING_6)
-                MeViomiLed.setAll(225,236,104)
+                MeViomiLed.setAll(225,220,30)
             }
             XiaozhiStateMachine.State.THINKING -> setCaption("思考中…")
             XiaozhiStateMachine.State.SPEAKING -> {

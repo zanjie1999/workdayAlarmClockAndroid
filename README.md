@@ -479,6 +479,30 @@ adb shell settings put global wifi_suspend_optimizations_enabled 0
 逆向了电机控制，于是成了带视频的遥控车？  
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/4a8af440-5a05-4562-ae04-7498172416c0" />
 
+### 云米AI音箱
+rk3128单核性能拉完了，但音质不错，被迫换了libopus  
+做了灯控，一圈灯光会跟随音乐律动  
+建议开启辅助功能，这样左上角的尖尖就可以点击返回，长按多任务了  
+
+但是你会发现系统会将工作咩闹钟在切换App时杀掉，这时候需要
+```
+adb root
+adb pull /system/etc/lowmem_package_filter.xml
+```
+把下载下来的文件改一下，在倒数第二行加入  
+```
+<prev package="com.zyyme.workdayalarmclock"/>
+```
+然后  
+```
+adb push lowmem_package_filter.xml /data/local/tmp/lowmem_package_filter.xml
+cat /data/local/tmp/lowmem_package_filter.xml > /system/etc/lowmem_package_filter.xml
+rm /data/local/tmp/lowmem_package_filter.xml
+sync
+reboot
+```
+
+
 ### 如果设备无法投屏，又没有屏幕，如何修改Android中的设置
 首先打开一个adb shell  
 ```

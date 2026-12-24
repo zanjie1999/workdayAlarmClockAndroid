@@ -49,7 +49,7 @@ class MePlayer(
     @Volatile private var framesWritten = 0L
     @Volatile private var playedBaseFrames = 0
 
-    private var audioTrack: AudioTrack? = null
+    @Volatile private var audioTrack: AudioTrack? = null
     private var appliedVolume = -1f
     private var channels = 2
     private var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -57,12 +57,13 @@ class MePlayer(
 
     // 播放响度 → 云米灯环；非云米设备时 ledOn=false，下面整条逻辑都不执行
     private val ledOn = MeViomiLed.available
-    private var ledSum = 0L
-    private var ledSamples = 0
-    private var ledNeedSamples = 0
-    @Volatile private var ledLastCount = -1
+    private val ledLock = Object()
+    private val ledQueue = ArrayDeque<Long>()
+    @Volatile private var ledPosted = -1
+    private var ledThread: Thread? = null
 
     init {
+        if (ledOn) startLedThread()
         thread.start()
     }
 
@@ -104,6 +105,7 @@ class MePlayer(
 
     fun release() {
         released = true
+        ledThread?.interrupt()
         try {
             thread.join(1000)
         } catch (_: InterruptedException) {
@@ -207,6 +209,12 @@ class MePlayer(
                         recreateAudioTrack()
                         seekBaseMs = oldPos
                         framesWritten = 0L
+                        if (ledOn) {
+                            synchronized(ledLock) {
+                                ledQueue.clear()
+                                ledPosted = -1
+                            }
+                        }
                     } else {
                         sampleRate = sr
                         channels = ch
@@ -230,9 +238,13 @@ class MePlayer(
                     if (count > 0 && (channels == 1 || channels == 2)) {
                         val frames = count / channels
                         if (frames > 0) {
-                            if (ledOn) feedLed(pcmScratch, count)
+                            val lit = if (ledOn) feedLed(pcmScratch, count) else -1
                             eq.process(pcmScratch, frames, channels)
                             writeSamples(pcmScratch, frames * channels)
+                            if (lit >= 0) {
+                                // 记录这一块声音在曲目中的位置，等播放头到达时再亮灯
+                                postLed(lit, (framesWritten - (frames shr 1)).coerceAtLeast(0L))
+                            }
                         }
                     }
                 }
@@ -374,6 +386,12 @@ class MePlayer(
         } else {
             0
         }
+        if (ledOn) {
+            synchronized(ledLock) {
+                ledQueue.clear()
+                ledPosted = -1
+            }
+        }
     }
 
     private fun writeSamples(pcm: ShortArray, count: Int) {
@@ -428,41 +446,88 @@ class MePlayer(
     }
 
     /**
-     * 播放响度跟灯：累计一小段 PCM 的平均振幅（再乘当前播放音量），
-     * 约每 1/12 秒算一次亮灯颗数，只有颗数变化才去写 sysfs。
-     * 隔一个采样点取一个，省一半循环；只用整数累加，不做 RMS/log。
+     * 播放响度跟灯：每个解码块直接算一次平均振幅（再乘当前播放音量），
+     * 只做整数运算、每 4 个采样取 1 个；返回应亮的颗数，不在这里写灯。
+     * 返回 -1 表示当前不播放/无有效采样。
      */
-    private fun feedLed(pcm: ShortArray, count: Int) {
-        if (!playing) return
-        val sr = sampleRate
-        val ch = channels
-        if (sr <= 0 || ch <= 0) return
-        if (ledNeedSamples <= 0) ledNeedSamples = (sr * ch / 24).coerceAtLeast(32)
+    private fun feedLed(pcm: ShortArray, count: Int): Int {
+        if (!playing) return -1
+        var sum = 0
+        var samples = 0
         var i = 0
         while (i < count) {
             val v = pcm[i].toInt()
-            ledSum += if (v < 0) -v else v
-            ledSamples++
-            i += 2
+            sum += if (v < 0) -v else v
+            samples++
+            i += 4
         }
-        if (ledSamples < ledNeedSamples) return
-        val mean = ledSum.toFloat() / ledSamples * volume
-        ledSum = 0L
-        ledSamples = 0
-        val lit = (mean / LED_FULL_MEAN * MeViomiLed.HALF_COUNT).toInt()
+        if (samples == 0) return -1
+        val mean = sum / samples
+        val vol = (volume.coerceIn(0f, 1f) * 256f).toInt()
+        return (mean * vol * MeViomiLed.HALF_COUNT / (LED_FULL_MEAN * 256))
             .coerceIn(0, MeViomiLed.HALF_COUNT)
-        if (lit != ledLastCount) {
-            ledLastCount = lit
-            MeViomiLed.setBothEnds(lit, LED_R, LED_G, LED_B)
+    }
+
+    /** 按音频帧位置排队的灯效；队列项编码为 (帧位置 shl 8) or 颗数 */
+    private fun postLed(lit: Int, framePos: Long) {
+        synchronized(ledLock) {
+            if (!playing || lit == ledPosted) return
+            ledPosted = lit
+            ledQueue.addLast((framePos shl 8) or lit.toLong())
+            ledLock.notifyAll()
         }
     }
 
-    /** 熄灭响度灯（只在自己点亮过时写一次，随后是空操作） */
+    /** 熄灭响度灯：清掉未生效的灯效，并让灯立刻熄灭 */
     private fun stopLed() {
-        if (ledOn && ledLastCount > 0) {
-            ledLastCount = 0
-            MeViomiLed.setBothEnds(0, LED_R, LED_G, LED_B)
+        if (!ledOn) return
+        synchronized(ledLock) {
+            if (ledPosted == 0 && ledQueue.isEmpty()) return
+            ledPosted = 0
+            ledQueue.clear()
+            ledQueue.addLast(0L)
+            ledLock.notifyAll()
         }
+    }
+
+    /**
+     * 专门的写灯线程：等播放头走到对应帧之后才写 sysfs，
+     * 这样灯环跟实际听到的声音同步，而不是跟提前解码/缓冲的 PCM 同步。
+     */
+    private fun startLedThread() {
+        val t = Thread({
+            var written = -1
+            try {
+                while (!released) {
+                    var target = -1
+                    synchronized(ledLock) {
+                        val track = audioTrack
+                        val head = if (track != null) {
+                            try {
+                                track.playbackHeadPosition
+                            } catch (_: Exception) {
+                                0
+                            }
+                        } else {
+                            0
+                        }
+                        val played = (head - playedBaseFrames).toLong()
+                        while (ledQueue.isNotEmpty() && (ledQueue.first() ushr 8) <= played) {
+                            target = (ledQueue.removeFirst() and 0xFF).toInt()
+                        }
+                        if (target < 0) ledLock.wait(8)
+                    }
+                    if (target >= 0 && target != written) {
+                        written = target
+                        MeViomiLed.setBothEnds(target, LED_R, LED_G, LED_B)
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "me-led")
+        t.isDaemon = true
+        t.start()
+        ledThread = t
     }
 
     private fun sleepQuietly(ms: Long) {
@@ -478,6 +543,6 @@ class MePlayer(
         const val LED_B = 249
 
         /** 平均振幅 × 音量 达到这个值（约满幅 25%）时两侧 6 颗全亮 */
-        const val LED_FULL_MEAN = 8192f
+        const val LED_FULL_MEAN = 8192
     }
 }

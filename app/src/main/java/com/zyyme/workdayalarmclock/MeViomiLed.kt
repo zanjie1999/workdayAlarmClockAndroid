@@ -30,6 +30,11 @@ object MeViomiLed {
     /** 每颗灯已写入的颜色（0xRRGGBB，0 为熄灭）；-1 表示未知，下次强制写 */
     private val ledState = IntArray(LED_COUNT) { -1 }
 
+    /** 36 个亮度节点（下标 1..36），预建 File 对象，避免每次写灯都拼路径 */
+    private val nodeFiles = Array(LED_COUNT * 3 + 1) { i ->
+        if (i == 0) null else File(LEDS_DIR, "led$i/brightness")
+    }
+
     /**
      * 把全部 12 颗 LED 设置成同一个颜色。
      * r、g、b 取值 0..255，越界会被夹到范围内。
@@ -88,7 +93,7 @@ object MeViomiLed {
     }
 
     private fun writeNode(index: Int, value: Int): Boolean = try {
-        File(LEDS_DIR, "led$index/brightness").writeText(value.toString())
+        nodeFiles[index]!!.writeText(value.toString())
         true
     } catch (t: Throwable) {
         false
