@@ -67,6 +67,9 @@ interface XiaozhiHost {
     /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 看下面的内容 */
     fun screenScroll(index: Int, forward: Boolean): String
 
+    /** 把清单里第 [index] 条滑块调到 [percent]%（0~100） */
+    fun screenSlide(index: Int, percent: Int): String
+
     /** 全局按键：back / home / recents */
     fun screenKey(name: String): String
 

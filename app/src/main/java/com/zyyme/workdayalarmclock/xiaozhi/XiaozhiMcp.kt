@@ -35,6 +35,7 @@ object XiaozhiMcp {
     const val TOOL_SCREEN_TAP = "self.screen.tap"
     const val TOOL_SCREEN_INPUT = "self.screen.input"
     const val TOOL_SCREEN_SCROLL = "self.screen.scroll"
+    const val TOOL_SCREEN_SLIDE = "self.screen.slide"
     const val TOOL_SCREEN_KEY = "self.screen.key"
 
     private const val SERVER_NAME = "workday-alarm-clock"
@@ -112,8 +113,8 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
 12|播放暂停|button||861,2122|click
 5||switch:off|蓝牙|1240,610|click
 1||list||540,1094|scroll+
-类型：input 输入框、switch:on/off 开关、button 按钮、list 能滚动的区域、row 整行、icon 没有文字的图形按钮
-动作：click 能点、long 能长按、scroll+ 往后翻、scroll- 往前翻、text 能填字（用 self.screen.input）
+类型：input 输入框、switch:on/off 开关、slider:百分比 滑块（音量条/亮度条/播放进度条这类）、button 按钮、list 能滚动的区域、row 整行、icon 没有文字的图形按钮
+动作：click 能点、long 能长按、scroll+ 往后翻、scroll- 往前翻、text 能填字（用 self.screen.input）、slide 能调进度（用 self.screen.slide）
 密码框的内容只会显示成「有n个字符」。
 序号只对这一次结果有效，界面一变就要重新读。用户问「屏幕上有什么能点的」「帮我点那个」时先用它。
 返回和主页这类系统动作不用找按钮，直接用 self.screen.key。"""
@@ -134,6 +135,12 @@ text 是完整要填的内容，会覆盖输入框原有内容；传空字符串
     private const val SCREEN_SCROLL_DESCRIPTION = """把清单里某一条所在的可滚区域翻一页。id 一般填类型是 list 的那一条的序号。
 direction 只填 up 或 down（down 是往后翻，看下面的内容）。
 翻完界面会变，序号要重新 dump。"""
+
+    /** 滑块工具说明 */
+    private const val SCREEN_SLIDE_DESCRIPTION = """把清单里某一条滑块调到指定位置。id 必须是最近一次 self.screen.dump 里类型是 slider 的那条序号。
+value 是 0 到 100 的整数百分比，例如 40 表示 40%。
+例：id=3, value=40
+调完界面可能变，要继续操作先重新 dump。"""
 
     /** 全局按键工具说明 */
     private const val SCREEN_KEY_DESCRIPTION = """按系统按键，不需要序号：
@@ -156,6 +163,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
      * @param screenTap 点清单里的第几条
      * @param screenInput 往清单里的输入框填字
      * @param screenScroll 滚第几条所在的可滚区域
+     * @param screenSlide 把第几条滑块调到指定百分比
      * @param screenKey back / home / recents
      */
     fun handle(
@@ -173,6 +181,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         screenTap: (Int) -> String,
         screenInput: (Int, String) -> String,
         screenScroll: (Int, Boolean) -> String,
+        screenSlide: (Int, Int) -> String,
         screenKey: (String) -> String
     ): String? {
         val id = request.id
@@ -204,7 +213,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
                     callResult(
                         params, modern, runCommand, deviceStatus, capturePhoto,
                         listApps, openApp, openClock,
-                        screenDump, screenTap, screenInput, screenScroll, screenKey
+                        screenDump, screenTap, screenInput, screenScroll, screenSlide, screenKey
                     ),
                     modern, serverVersion
                 )
@@ -312,7 +321,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         tools.put(appListTool()).put(appLaunchTool()).put(clockTool())
         if (allowScreen) {
             tools.put(screenDumpTool()).put(screenTapTool()).put(screenInputTool())
-                .put(screenScrollTool()).put(screenKeyTool())
+                .put(screenScrollTool()).put(screenSlideTool()).put(screenKeyTool())
         }
         val result = JSONObject().put("tools", tools)
         if (modern) {
@@ -443,6 +452,26 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
                 .put("required", JSONArray().put("id")))
     }
 
+    private fun screenSlideTool(): JSONObject {
+        val idProperty = JSONObject()
+            .put("type", "integer")
+            .put("description", "最近一次 self.screen.dump 里类型是 slider 的那条序号")
+        val valueProperty = JSONObject()
+            .put("type", "integer")
+            .put("minimum", 0)
+            .put("maximum", 100)
+            .put("description", "目标百分比，0 到 100 的整数")
+        return JSONObject()
+            .put("name", TOOL_SCREEN_SLIDE)
+            .put("description", SCREEN_SLIDE_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("id", idProperty)
+                    .put("value", valueProperty))
+                .put("required", JSONArray().put("id").put("value")))
+    }
+
     private fun screenKeyTool(): JSONObject {
         val keyProperty = JSONObject()
             .put("type", "string")
@@ -469,6 +498,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         screenTap: (Int) -> String,
         screenInput: (Int, String) -> String,
         screenScroll: (Int, Boolean) -> String,
+        screenSlide: (Int, Int) -> String,
         screenKey: (String) -> String
     ): JSONObject {
         val name = params?.optString("name").orEmpty()
@@ -529,6 +559,19 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
                 // 没填方向按「往下翻」算，读不到内容时模型多半是想继续往下看
                 val forward = arguments?.optString("direction").orEmpty().trim().lowercase() != "up"
                 textResult(screenScroll(id, forward), isError = false)
+            }
+
+            TOOL_SCREEN_SLIDE -> {
+                val arguments = params?.optJSONObject("arguments")
+                val id = arguments?.optInt("id", -1) ?: -1
+                if (id <= 0) return errorResult("id 必须是 self.screen.dump 结果里类型是 slider 的序号")
+                val rawValue = arguments?.opt("value")
+                if (rawValue !is Number) return errorResult("value 必须是 0 到 100 的整数")
+                val number = rawValue.toDouble()
+                if (number < 0 || number > 100 || number != number.toInt().toDouble()) {
+                    return errorResult("value 必须是 0 到 100 的整数")
+                }
+                textResult(screenSlide(id, number.toInt()), isError = false)
             }
 
             TOOL_SCREEN_KEY -> {

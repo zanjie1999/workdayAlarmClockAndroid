@@ -15,6 +15,7 @@ import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
+import com.zyyme.workdayalarmclock.MeViomiLed
 import com.zyyme.workdayalarmclock.MeYsLed
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import com.zyyme.workdayalarmclock.womic.WomicMicServer
@@ -873,6 +874,12 @@ object XiaozhiAssistant {
                 lastScreenActionAt = SystemClock.uptimeMillis()
                 result
             },
+            screenSlide = { index, percent ->
+                log("读屏调节滑块 $index 到 $percent%")
+                val result = host?.screenSlide(index, percent) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
+            },
             screenKey = { key ->
                 log("读屏按键 $key")
                 val result = host?.screenKey(key) ?: "设备未就绪"
@@ -1001,20 +1008,24 @@ object XiaozhiAssistant {
             XiaozhiStateMachine.State.HANDSHAKING -> {
                 setCaption("连接中…")
                 MeService.me?.ysSetLedsValue(MeYsLed.CONNECT_1, MeYsLed.CONNECT_3)
+                MeViomiLed.setAll(255,138,104)
             }
             XiaozhiStateMachine.State.LISTENING -> {
                 setCaption("聆听中…")
                 MeService.me?.ysSetLedsValue(MeYsLed.TALKING_1, MeYsLed.TALKING_6)
+                MeViomiLed.setAll(225,236,104)
             }
             XiaozhiStateMachine.State.THINKING -> setCaption("思考中…")
             XiaozhiStateMachine.State.SPEAKING -> {
                 // 文字更新由 sentence_start 负责
 //                MeService.me?.ysSetLedsValue(MeYsLed.VIOLENCE_1, MeYsLed.VIOLENCE_4)
                 MeService.me?.ysSetLedsValue(MeYsLed.HAPPY_1, MeYsLed.HAPPY_2)
+                MeViomiLed.setAll(104,210,255)
             }
             XiaozhiStateMachine.State.IDLE,
             XiaozhiStateMachine.State.ERROR -> {
                 MeService.me?.ysSetLedsValue(MeYsLed.EMPTY)
+                MeViomiLed.off()
             }
         }
     }

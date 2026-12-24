@@ -18,6 +18,9 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MeAccessibilityService : AccessibilityService() {
 
@@ -326,6 +329,68 @@ class MeAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * 把清单里的第 [index] 个滑块调到 [percent]（0~100）。
+     * 走无障碍标准接口 ACTION_SET_PROGRESS（Android 6.0+），
+     * 自绘滑块没有范围信息或不接受该动作时会失败。
+     */
+    fun setProgress(index: Int, percent: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return "系统版本太低，不支持无障碍调节滑块（需要 Android 6.0 及以上）"
+        }
+        val target = percent.coerceIn(0, 100)
+        var result: String? = null
+        val error = forEachActionable { current, node, mainText, _ ->
+            if (current == index) {
+                result = applyProgress(node, mainText, target)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    private fun applyProgress(node: AccessibilityNodeInfo, mainText: String, percent: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return "系统版本太低，不支持无障碍调节滑块（需要 Android 6.0 及以上）"
+        }
+        val label = if (mainText.isEmpty()) "这个滑块" else "「${clip(mainText, DUMP_TEXT_MAX)}」"
+        if (!hasSetProgressAction(node)) {
+            return "这一条不是滑块，不能调节进度"
+        }
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) node.rangeInfo else null
+        if (info == null) return "滑块没有进度范围信息，调不了"
+        val value = info.min + (info.max - info.min) * percent / 100f
+        val args = Bundle().apply {
+            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value)
+        }
+        val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+        return if (node.performAction(action, args)) {
+            "已把${label}调到 $percent%（数值 ${formatProgressValue(value)}）"
+        } else {
+            "调节失败：$label 不接受无障碍设进度（多半是自绘滑块）"
+        }
+    }
+
+    /** 滑块进度按 0~100 百分比显示；没有范围信息时返回 null */
+    private fun sliderPercent(node: AccessibilityNodeInfo): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) return null
+        val info = node.rangeInfo ?: return null
+        val span = info.max - info.min
+        if (span <= 0f) return null
+        return (((info.current - info.min) / span) * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    private fun formatProgressValue(value: Float): String {
+        val rounded = value.roundToInt()
+        return if (abs(value - rounded) < 0.05f) {
+            rounded.toString()
+        } else {
+            String.format(Locale.US, "%.1f", value)
+        }
+    }
+
     /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 表示往后翻（看下面的内容） */
     fun scrollNode(index: Int, forward: Boolean): String {
         var result: String? = null
@@ -565,6 +630,10 @@ class MeAccessibilityService : AccessibilityService() {
             isCheckableNode(node) || className.contains("Switch") ||
                 className.contains("CheckBox") || className.contains("ToggleButton") ->
                 if (isCheckedNode(node)) "switch:on" else "switch:off"
+            isSliderNode(node) || className.contains("SeekBar") || className.contains("Slider") -> {
+                val percent = sliderPercent(node)
+                if (percent == null) "slider" else "slider:$percent%"
+            }
             className.contains("Button") -> "button"
             isScrollableNode(node) -> "list"
             className.contains("Item") || className.contains("Layout") -> "row"
@@ -590,6 +659,11 @@ class MeAccessibilityService : AccessibilityService() {
                 AccessibilityNodeInfo.ACTION_COLLAPSE -> names.add("collapse")
                 AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> names.add("afocus")
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                action.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+            ) {
+                names.add("slide")
+            }
         }
         // 能点的节点必然带 afocus，那是实现细节不是用户动作，纯噪音；
         // 只有点不了、只能靠焦点导航的（比如列表容器）才保留，那才是信息
@@ -598,9 +672,11 @@ class MeAccessibilityService : AccessibilityService() {
     }
 
 
-    /** 能点的判定：Clickable 一个字段不够，开关/输入框/列表都不带 CLICK */
+    /** 能点的判定：Clickable 一个字段不够，开关/输入框/列表/滑块都不带 CLICK */
     private fun isActionable(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable || node.isScrollable || isCheckableNode(node) || isEditableNode(node)) {
+        if (node.isClickable || node.isScrollable || isCheckableNode(node) ||
+            isEditableNode(node) || isSliderNode(node)
+        ) {
             return true
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
@@ -608,6 +684,23 @@ class MeAccessibilityService : AccessibilityService() {
             it.id == AccessibilityNodeInfo.ACTION_CLICK || it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK
         }
     }
+
+    /**
+     * 滑块判定：支持 SET_PROGRESS 动作，或带进度范围（RangeInfo）的 SeekBar 类控件。
+     * 音量条/亮度条/播放进度条本身不可点击，不专门认出来就进不了可操作清单。
+     */
+    private fun isSliderNode(node: AccessibilityNodeInfo): Boolean {
+        if (hasSetProgressAction(node)) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) return false
+        if (node.rangeInfo == null) return false
+        val className = node.className?.toString().orEmpty()
+        return className.contains("SeekBar") || className.contains("Slider") ||
+            className.contains("RatingBar")
+    }
+
+    private fun hasSetProgressAction(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            hasAction(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id)
 
     // 下面三个属性/方法都是 API 18+ 才有，老机器上不能直接碰
     private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =

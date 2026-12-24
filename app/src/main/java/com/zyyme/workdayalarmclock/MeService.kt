@@ -1016,6 +1016,9 @@ class MeService : Service() {
         override fun screenScroll(index: Int, forward: Boolean): String =
             accessibleUi()?.scrollNode(index, forward) ?: ME_ACCESSIBILITY_OFF
 
+        override fun screenSlide(index: Int, percent: Int): String =
+            accessibleUi()?.setProgress(index, percent) ?: ME_ACCESSIBILITY_OFF
+
         override fun screenKey(name: String): String =
             accessibleUi()?.performGlobalKey(name) ?: ME_ACCESSIBILITY_OFF
 
