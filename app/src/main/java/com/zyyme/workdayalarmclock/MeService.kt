@@ -68,6 +68,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.locks.LockSupport
 import kotlin.collections.iterator
 import kotlin.jvm.java
 import kotlin.math.sqrt
@@ -181,6 +182,12 @@ class MeService : Service() {
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
         private const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 1000L
+        /** PLAYAT 阻塞等待开播的上限和末端自旋窗口 单位是毫秒和纳秒 */
+        private const val MAX_SYNC_BLOCK_MS = 10000L
+        private const val SPIN_NANOS = 1_500_000L
+        /** 开播后再按时间基准校正一次：起播后多久校正，偏差超过多少毫秒才 seek */
+        private const val SYNC_CORRECT_AFTER_MS = 1000L
+        private const val SYNC_CORRECT_THRESHOLD_MS = 20L
 
         /** 读主频的 sysfs 节点，按顺序试：硬件上限优先，没有再用当前策略上限 */
         private val CPU_FREQ_NODES = arrayOf("cpuinfo_max_freq", "scaling_max_freq")
@@ -314,7 +321,7 @@ class MeService : Service() {
     // 全屋同步开播（PLAYAT）：基准时间 unix ms，0 表示当前没有待执行的开播
     private var syncPlayAtMs = 0L
     private var lastPlayAtMs = 0L
-    private var syncPlayRunnable: Runnable? = null
+    private var syncCorrectRunnable: Runnable? = null
     @Volatile private var currentSongId: String? = null
     @Volatile private var currentMusicApi: String = "netease"
     @Volatile private var lyricSongId: String? = null
@@ -2876,29 +2883,64 @@ class MeService : Service() {
 
     private fun clearSyncPlay() {
         syncPlayAtMs = 0L
-        syncPlayRunnable?.let { playbackHandler.removeCallbacks(it) }
-        syncPlayRunnable = null
+        syncCorrectRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncCorrectRunnable = null
+    }
+
+    // 开播后等 SYNC_CORRECT_AFTER_MS 再校一次：AudioTrack/硬件起播有延迟，
+    // 到那时按时间基准算出该在的位置，实际落后/超前就 seek 一次补齐
+    private fun scheduleSyncCorrection() {
+        syncCorrectRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncCorrectRunnable = null
+        val t = lastPlayAtMs
+        if (t == 0L || isStop) return
+        val due = t + SYNC_CORRECT_AFTER_MS
+        val delay = (due - System.currentTimeMillis()).coerceAtLeast(0L)
+        val runnable = Runnable {
+            syncCorrectRunnable = null
+            if (isStop || lastPlayAtMs != t || playerState != PlayerState.PLAYING) return@Runnable
+            val expected = System.currentTimeMillis() - t + defaultSeek
+            val actual = try {
+                activePlayerPosition()?.toLong()
+            } catch (e: IllegalStateException) {
+                null
+            }
+            if (actual == null) return@Runnable
+            val diff = expected - actual
+            print2LogView("同步校正 期望 ${expected}ms 实际 ${actual}ms 差 ${diff}ms")
+            if (kotlin.math.abs(diff) < SYNC_CORRECT_THRESHOLD_MS) return@Runnable
+            if (expected < 0) return@Runnable
+            if (playbackDurationMs > 0 && expected >= playbackDurationMs - 200) return@Runnable
+            seekPlaybackTo(expected.toInt())
+        }
+        syncCorrectRunnable = runnable
+        playbackHandler.postDelayed(runnable, delay)
     }
 
     private fun scheduleSyncPlay() {
-        syncPlayRunnable?.let { playbackHandler.removeCallbacks(it) }
-        syncPlayRunnable = null
         val t = syncPlayAtMs
         if (t == 0L || isStop) return
-        val elapsed = System.currentTimeMillis() - t + defaultSeek
-        if (elapsed >= 0) {
-            startPlaybackAt(elapsed)
-            return
+        var elapsed = System.currentTimeMillis() - t + defaultSeek
+        if (elapsed < 0) {
+            // 定时器精度不够，直接阻塞，最多2秒
+            // 用单调时钟 + parkNanos，最后 1.5ms 自旋，避免 Handler/Thread.sleep 的唤醒误差
+            val waitMs = (-elapsed).coerceAtMost(MAX_SYNC_BLOCK_MS)
+            val deadlineNanos = SystemClock.elapsedRealtimeNanos() + waitMs * 1_000_000L
+            while (true) {
+                val remain = deadlineNanos - SystemClock.elapsedRealtimeNanos()
+                if (remain <= 0L) break
+                if (remain > SPIN_NANOS) {
+                    LockSupport.parkNanos(remain - SPIN_NANOS / 2)
+                }
+            }
+            if (syncPlayAtMs != t || isStop) return
+            elapsed = if (-elapsed > MAX_SYNC_BLOCK_MS) 0L
+            else (SystemClock.elapsedRealtimeNanos() - deadlineNanos) / 1_000_000L
         }
-        val runnable = Runnable {
-            syncPlayRunnable = null
-            if (syncPlayAtMs != t) return@Runnable
-            val nowElapsed = System.currentTimeMillis() - t + defaultSeek
-            startPlaybackAt(nowElapsed.coerceAtLeast(0))
-        }
-        syncPlayRunnable = runnable
-        playbackHandler.postDelayed(runnable, -elapsed)
+        startPlaybackAt(elapsed.coerceAtLeast(0))
     }
+
+
 
     private fun startPlaybackAt(positionMs: Long) {
         if (isStop) {
@@ -2919,20 +2961,28 @@ class MeService : Service() {
         }
         val pos = clamped.coerceAtLeast(0).toInt()
         syncPlayAtMs = 0L
-        syncPlayRunnable = null
         playWhenReady = true
         resumeAfterAudioFocusGain = false
         print2LogView("同步开播 位置 ${pos}ms 偏移 ${defaultSeek}ms")
-        if (pos > 0 && (player != null || eqPlayer != null)) {
+        val alreadyPlaying = playerState == PlayerState.PLAYING
+        // 正在播时点“尝试对齐”等场景 pos 会是 0，也必须 seek 回 0 才有效果
+        if ((pos > 0 || alreadyPlaying) && (player != null || eqPlayer != null)) {
             try {
                 player?.seekTo(pos)
                 eqPlayer?.seekTo(pos)
                 lastKnownPositionMs = pos
+                meMediaPlaybackManager?.updatePlaybackState(
+                    PlaybackStateCompat.STATE_PLAYING,
+                    pos.toLong()
+                )
             } catch (e: IllegalStateException) {
                 print2LogView("同步开播跳转失败: $e")
             }
         }
-        if (playerState == PlayerState.PLAYING) return
+        if (alreadyPlaying) {
+            scheduleSyncCorrection()
+            return
+        }
         val currentPlayer = player
         val currentEqPlayer = eqPlayer
         if (currentPlayer != null) {
@@ -2940,6 +2990,7 @@ class MeService : Service() {
         } else if (currentEqPlayer != null) {
             startEqPlayer(currentEqPlayer)
         }
+        scheduleSyncCorrection()
     }
 
     private fun requestPausePlayback(

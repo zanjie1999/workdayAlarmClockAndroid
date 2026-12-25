@@ -40,6 +40,8 @@ class MePlayer(
 
     @Volatile private var released = false
     @Volatile private var playing = false
+    /** 暂停等待时用 wait/notify 立刻唤醒，避免 5ms 轮询误差 */
+    private val wakeLock = Object()
     @Volatile private var pendingSeekMs = -1
     @Volatile private var newSettings: PlayerEq.Settings? = null
     @Volatile private var volume = 1.0f
@@ -48,6 +50,11 @@ class MePlayer(
     @Volatile private var seekBaseMs = 0
     @Volatile private var framesWritten = 0L
     @Volatile private var playedBaseFrames = 0
+
+    // 以下三个字段只在解码线程读写
+    private var trackBufferBytes = 0     // 当前 AudioTrack 缓冲区大小（字节）
+    private var prefillBytes = 0         // 本次 seek 后、起播前预先写入 AudioTrack 的字节数
+    private var trackStarted = false     // 当前 AudioTrack 自创建/seek 后是否已经 play 过
 
     @Volatile private var audioTrack: AudioTrack? = null
     private var appliedVolume = -1f
@@ -69,6 +76,7 @@ class MePlayer(
 
     fun start() {
         playing = true
+        synchronized(wakeLock) { wakeLock.notifyAll() }
     }
 
     fun pause() {
@@ -78,6 +86,16 @@ class MePlayer(
 
     fun seekTo(ms: Int) {
         pendingSeekMs = ms.coerceAtLeast(0)
+        synchronized(wakeLock) { wakeLock.notifyAll() }
+    }
+
+    private fun waitPausedTick() {
+        synchronized(wakeLock) {
+            try {
+                wakeLock.wait(5)
+            } catch (_: InterruptedException) {
+            }
+        }
     }
 
     fun setVolume(v: Float) {
@@ -105,6 +123,7 @@ class MePlayer(
 
     fun release() {
         released = true
+        synchronized(wakeLock) { wakeLock.notifyAll() }
         ledThread?.interrupt()
         try {
             thread.join(1000)
@@ -171,8 +190,12 @@ class MePlayer(
                 }
                 syncAudio()
                 if (!playing && prepared) {
-                    sleepQuietly(5)
-                    continue
+                    // 还没起播时也先把开头一段解码塞进 AudioTrack 缓冲（预填满一半或已起播过就停），
+                    // 这样起播时 play() 直接出声，不用等解码和缓冲填充
+                    if (trackStarted || prefillBytes >= prefillTargetBytes()) {
+                        waitPausedTick()
+                        continue
+                    }
                 }
 
                 if (!inputDone) {
@@ -327,6 +350,9 @@ class MePlayer(
             throw IOException("AudioTrack 初始化失败")
         }
         audioTrack = track
+        trackBufferBytes = max(minBuf * 2, sr * ch)
+        prefillBytes = 0
+        trackStarted = false
         appliedVolume = -1f
         playedBaseFrames = 0
         eq.setSampleRate(sr.toDouble())
@@ -350,6 +376,7 @@ class MePlayer(
         try {
             if (playing) {
                 if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                trackStarted = true
             } else {
                 if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
                 stopLed()
@@ -377,6 +404,8 @@ class MePlayer(
         eq.reset()
         seekBaseMs = ms
         framesWritten = 0L
+        prefillBytes = 0
+        trackStarted = false
         playedBaseFrames = if (track != null) {
             try {
                 track.playbackHeadPosition
@@ -394,6 +423,14 @@ class MePlayer(
         }
     }
 
+    // 预填目标：缓冲区的一半（按帧对齐），留一半余量保证暂停态写入不会卡死
+    private fun prefillTargetBytes(): Int {
+        val frameBytes = channels * 2
+        val half = trackBufferBytes / 2
+        if (frameBytes <= 0) return half
+        return half - half % frameBytes
+    }
+
     private fun writeSamples(pcm: ShortArray, count: Int) {
         val track = audioTrack ?: return
         var offset = 0
@@ -401,7 +438,21 @@ class MePlayer(
             if (pendingSeekMs >= 0) return
             if (!playing) {
                 syncAudio()
-                sleepQuietly(5)
+                if (trackStarted) {
+                    waitPausedTick()
+                    continue
+                }
+                // 起播前预填：AudioTrack 还没 play，数据先囤着，起播即刻出声。
+                // 调用方保证总量不超过缓冲一半（见 decodeLoop 的 prefillTargetBytes 判断）
+                val n = track.write(pcm, offset, count - offset)
+                if (n < 0) throw IllegalStateException("AudioTrack 写入失败 $n")
+                if (n == 0) {
+                    sleepQuietly(5)
+                    continue
+                }
+                offset += n
+                framesWritten += (n / channels).toLong()
+                prefillBytes += n * 2
                 continue
             }
             syncAudio()
