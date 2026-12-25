@@ -311,6 +311,10 @@ class MeService : Service() {
     private var lastKnownPositionMs = 0
     private var playbackDurationMs = 0
     private var pendingSeekPositionMs: Int? = null
+    // 全屋同步开播（PLAYAT）：基准时间 unix ms，0 表示当前没有待执行的开播
+    private var syncPlayAtMs = 0L
+    private var lastPlayAtMs = 0L
+    private var syncPlayRunnable: Runnable? = null
     @Volatile private var currentSongId: String? = null
     @Volatile private var currentMusicApi: String = "netease"
     @Volatile private var lyricSongId: String? = null
@@ -1944,6 +1948,13 @@ class MeService : Service() {
                 } else {
                     seekPlaybackTo(defaultSeek)
                 }
+            } else if (s.startsWith("PLAYAT ")) {
+                // 全屋同步开播：PLAYAT <unix_ms>，各机按时间和自己的同步偏移算从哪开播
+                val t = s.substring(7).trim().toLongOrNull()
+                if (t != null) {
+                    print2LogView("同步开播 $t")
+                    runOnPlaybackThread { handlePlayAt(t) }
+                }
             } else if (s == "PAUSE") {
                 // Go 端已经置了 IsPaused，这里只做本地暂停，不能再回传 pause1
                 print2LogView("暂停播放")
@@ -2180,6 +2191,8 @@ class MeService : Service() {
             clearLyrics()
         }
         runOnPlaybackThread {
+            clearSyncPlay()
+            lastPlayAtMs = 0L
             playbackGeneration++
             retryCount = 0
             lastKnownPositionMs = 0
@@ -2423,6 +2436,9 @@ class MeService : Service() {
 
         if (playWhenReady) {
             startAction()
+        } else if (syncPlayAtMs != 0L) {
+            // 同步开播指令已经到了：按现在的时间重新算等待/追进度
+            scheduleSyncPlay()
         } else {
             meMediaPlaybackManager?.updatePlaybackState(
                 PlaybackStateCompat.STATE_PAUSED,
@@ -2487,6 +2503,7 @@ class MeService : Service() {
     }
 
     private fun finishPlaybackAndGoNext(fromError: Boolean) {
+        clearSyncPlay()
         stopPlaybackCheckpoint()
         releasePlayer()
         playerState = PlayerState.IDLE
@@ -2845,6 +2862,86 @@ class MeService : Service() {
     private fun isProtocolLine(line: String): Boolean =
         line.length >= 2 && line[0] in 'A'..'Z' && line[1] in 'A'..'Z'
 
+    /**
+     * 全屋同步开播：T 时刻偏移为 0 的设备应在曲目 0ms，本机偏移 defaultSeek，
+     * 任意时刻应在的位置 = 当前unix_ms - T + defaultSeek，负的就等到点从 0 播，正的就 seek 追进度。
+     */
+    private fun handlePlayAt(t: Long) {
+        if (isStop) return
+        if (t == lastPlayAtMs) return // 同一条指令的重复广播
+        lastPlayAtMs = t
+        syncPlayAtMs = t
+        scheduleSyncPlay()
+    }
+
+    private fun clearSyncPlay() {
+        syncPlayAtMs = 0L
+        syncPlayRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncPlayRunnable = null
+    }
+
+    private fun scheduleSyncPlay() {
+        syncPlayRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncPlayRunnable = null
+        val t = syncPlayAtMs
+        if (t == 0L || isStop) return
+        val elapsed = System.currentTimeMillis() - t + defaultSeek
+        if (elapsed >= 0) {
+            startPlaybackAt(elapsed)
+            return
+        }
+        val runnable = Runnable {
+            syncPlayRunnable = null
+            if (syncPlayAtMs != t) return@Runnable
+            val nowElapsed = System.currentTimeMillis() - t + defaultSeek
+            startPlaybackAt(nowElapsed.coerceAtLeast(0))
+        }
+        syncPlayRunnable = runnable
+        playbackHandler.postDelayed(runnable, -elapsed)
+    }
+
+    private fun startPlaybackAt(positionMs: Long) {
+        if (isStop) {
+            clearSyncPlay()
+            return
+        }
+        // 还没加载好：保留 syncPlayAtMs，等 handlePlayerPrepared 时再按当时时间追进度
+        if (playerState != PlayerState.PREPARED &&
+            playerState != PlayerState.PAUSED &&
+            playerState != PlayerState.PLAYING
+        ) {
+            return
+        }
+        val clamped = if (playbackDurationMs > 0) {
+            positionMs.coerceAtMost((playbackDurationMs - 1).toLong())
+        } else {
+            positionMs
+        }
+        val pos = clamped.coerceAtLeast(0).toInt()
+        syncPlayAtMs = 0L
+        syncPlayRunnable = null
+        playWhenReady = true
+        resumeAfterAudioFocusGain = false
+        print2LogView("同步开播 位置 ${pos}ms 偏移 ${defaultSeek}ms")
+        if (pos > 0 && (player != null || eqPlayer != null)) {
+            try {
+                player?.seekTo(pos)
+                eqPlayer?.seekTo(pos)
+                lastKnownPositionMs = pos
+            } catch (e: IllegalStateException) {
+                print2LogView("同步开播跳转失败: $e")
+            }
+        }
+        if (playerState == PlayerState.PLAYING) return
+        val currentPlayer = player
+        val currentEqPlayer = eqPlayer
+        if (currentPlayer != null) {
+            startPreparedPlayer(currentPlayer)
+        } else if (currentEqPlayer != null) {
+            startEqPlayer(currentEqPlayer)
+        }
+    }
+
     private fun requestPausePlayback(
         resumeAfterFocusGain: Boolean = false,
         // Go 自己发来的 PAUSE 不能再回传 pause1，否则这条命令会在
@@ -2855,6 +2952,7 @@ class MeService : Service() {
             toGo("pause1")
         }
         runOnPlaybackThread {
+            clearSyncPlay()
             this.resumeAfterAudioFocusGain = resumeAfterFocusGain && playWhenReady
             playWhenReady = false
             if (isPlaybackPlaying()) {
@@ -2874,6 +2972,7 @@ class MeService : Service() {
     private fun requestResumePlayback() {
         toGo("pause0")
         runOnPlaybackThread {
+            clearSyncPlay()
             playWhenReady = true
             resumeAfterAudioFocusGain = false
             val currentPlayer = player
@@ -3132,6 +3231,7 @@ class MeService : Service() {
     private fun stopPlayback(resetProgress: Boolean = true) {
         clearLyrics()
         runOnPlaybackThread {
+            clearSyncPlay()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE
@@ -3164,6 +3264,7 @@ class MeService : Service() {
         }
         clearLyrics()
         runOnPlaybackThread {
+            clearSyncPlay()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE
