@@ -496,6 +496,14 @@ rk3128单核性能拉完了，但音质不错，被迫换了libopus
 做了灯控，一圈灯光会跟随音乐律动  
 建议开启辅助功能，这样左上角的尖尖就可以点击返回，长按多任务了  
 
+如果你的各种adb工具箱连不上，那你可以用adb命令行手动运行这个，就可以连上了    
+```
+adb root
+adb shell
+echo -n 'zyyme' > /sys/class/android_usb/android0/iSerial
+exit
+```
+
 但是你会发现系统会将工作咩闹钟在切换App时杀掉，这时候需要
 ```
 adb root
