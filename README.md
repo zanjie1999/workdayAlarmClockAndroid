@@ -242,7 +242,7 @@ http://设备IP:8880/abc/brightness
 
 你还可以设置 定时亮屏 和 定时熄屏 来实现屏幕的定时开关，记得需要授予设备管理员权限才能熄屏  
 
-### 时钟模式 （智能手表）
+### 小屏时钟模式 （智能手表）
 点击控制台顶栏任意非右侧按钮的位置，或者点击常驻的通知，即可开启，或是作为双击电源键打开的相机来打开，勾选 时钟模式 可以默认启动到时钟模式  
 
 <img width="430" height="206" src="https://github.com/user-attachments/assets/e5f55a3a-3f34-4804-bb00-512225d70d67" />
@@ -256,6 +256,7 @@ http://设备IP:8880/abc/brightness
 双击唤醒小智（如果开启了）  
 长按熄屏（如果给了设备管理员权限）  
 上划显示菜单，也可以长按方向键确认键或回车键打开，打开后可用方向键移动、确认键或回车键选择  
+在左右边上下滑动可以调节亮度和音量  
 
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/a3f69300-36c5-4261-a315-b4e761aa439b" />
 
@@ -284,6 +285,7 @@ http://设备IP:8880/abc/brightness
 <img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/8de92b6d-7a15-4380-a721-4c5a14292a18" />  
 长按中间的空白区域，可以进入设置，调节各个组件的位置和设置壁纸  
 也可以长按方向键确认键或回车键打开设置；设置打开后可用方向键移动、确认键或回车键选择  
+在左右边上下滑动可以调节亮度和音量  
 
 点击歌曲名称的位置可以显示播放列表：  
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/23ceb8b7-4f16-4d08-aa3e-e30a038d3d8c" />

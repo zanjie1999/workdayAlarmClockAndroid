@@ -34,9 +34,15 @@ internal class AmbientBrightnessController(
         private val DEFAULT_BRIGHTNESS = intArrayOf(0, 8, 32, 96, 255)
         private const val CONFIRM_WINDOW_MILLIS = 3_000L
         @Volatile private var latestLevel = 4
+        @Volatile private var systemWriteFailed = false
+
+        private fun canWriteSystemBrightness(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(context)
 
         fun applyLatestTo(window: Window) {
-            if (!MeSettings.isEnabled(window.context, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)) {
+            val context = window.context
+            val useSystemBrightness = canWriteSystemBrightness(context) && !systemWriteFailed
+            if (!MeSettings.isEnabled(context, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS) || useSystemBrightness) {
                 val attributes = window.attributes
                 attributes.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 window.attributes = attributes
@@ -44,7 +50,7 @@ internal class AmbientBrightnessController(
             }
             val level = latestLevel.coerceIn(0, 4)
             val value = if (level == 0) 0 else MeSettings.getInt(
-                window.context,
+                context,
                 brightnessKey(level),
                 DEFAULT_BRIGHTNESS[level]
             ).coerceIn(0, 255)
@@ -478,16 +484,20 @@ internal class AmbientBrightnessController(
             brightnessKey(newLevel),
             DEFAULT_BRIGHTNESS[newLevel]
         ).coerceIn(0, 255)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(appContext)) {
+        var systemWritten = false
+        if (canWriteSystemBrightness(appContext)) {
             try {
-                Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-                Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, brightness)
+                val modeOk = Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                val brightnessOk = Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, brightness)
+                systemWritten = modeOk && brightnessOk
+                if (!systemWritten) log("设置系统亮度失败：系统拒绝写入，使用应用内亮度")
             } catch (e: Exception) {
-                log("设置系统亮度失败：${e.message}")
+                log("设置系统亮度失败：${e.message}，使用应用内亮度")
             }
         } else {
-            log("设置系统亮度失败：未授予修改系统设置权限，请在自动亮度设置中允许")
+            log("设置系统亮度失败：未授予修改系统设置权限，使用应用内亮度")
         }
+        systemWriteFailed = !systemWritten
         applyToVisibleWindows()
 
         if (newLevel <= 1) {

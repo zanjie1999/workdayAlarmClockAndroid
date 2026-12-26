@@ -756,6 +756,21 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun requestWriteSettingsPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)) return
+        Toast.makeText(this, "请允许修改系统设置，用于调节系统亮度", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    "package:$packageName".toUri()
+                )
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开修改系统设置页面，将使用应用内亮度", Toast.LENGTH_LONG).show()
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun showCameraAutoBrightnessDialog() {
         // 摄像头自动亮度打开后会立即启动采样，因此在进入设置页时就请求摄像头权限。
@@ -769,20 +784,6 @@ class MainActivity : AppCompatActivity() {
                 REQUEST_AMBIENT_CAMERA_PERMISSION
             )
             return
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(this)) {
-            Toast.makeText(this, "请允许修改系统设置，用于调节系统亮度", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                        "package:$packageName".toUri()
-                    )
-                )
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
         }
 
         fun numberInput(defaultValue: String, currentValue: String, decimal: Boolean = false): EditText {
@@ -855,6 +856,9 @@ class MainActivity : AppCompatActivity() {
         val enabledSwitch = Switch(this).apply {
             text = "启用摄像头自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) requestWriteSettingsPermission()
+            }
         }
         // 没有环境光传感器硬件时不显示这两项
         var lightSensorFields: Pair<EditText, EditText>? = null

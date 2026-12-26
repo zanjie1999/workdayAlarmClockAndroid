@@ -31,6 +31,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.support.v4.media.session.MediaSessionCompat
 import android.util.DisplayMetrics
 import android.util.Log
@@ -74,6 +75,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -114,6 +116,14 @@ class ClockActivity : AppCompatActivity() {
 
         /** 缩小时钟时日期那一行往下压一点，缩小的倍数 */
         private const val SHRINK_DATE_TOP_PADDING_RATIO = 0.30f
+
+        // 左右边缘滑动：各占屏宽 8%（比 Desk 的 4% 留白大一倍），左亮度、右音量
+        private const val SIDE_GESTURE_WIDTH_RATIO = 0.08f
+        // 滑过半屏高度即调满全程
+        private const val SIDE_GESTURE_FULL_SWIPE_HEIGHT_RATIO = 0.5f
+        private const val SIDE_GESTURE_NONE = 0
+        private const val SIDE_GESTURE_BRIGHTNESS = 1
+        private const val SIDE_GESTURE_VOLUME = 2
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -209,6 +219,14 @@ class ClockActivity : AppCompatActivity() {
     /** 圆屏默认的文字左右边距（不缩小时用） */
     private var roundTextPadding = 0
     private var roundEdgePadding = 0
+
+    // 左右边缘滑动：左亮度、右音量
+    private var sideGesture = SIDE_GESTURE_NONE
+    private var sideGestureStartY = 0f
+    private var sideGestureStartVolume = 0
+    private var sideGestureStartBrightness = 0f
+    private var sideGestureUseSystemBrightness = false
+    private var sideGestureLastValue = -1
 
     // 上滑抽屉
     private lateinit var menuDrawer: LinearLayout
@@ -1492,11 +1510,139 @@ class ClockActivity : AppCompatActivity() {
                 return false
             }
         })
-        touchLayer.setOnTouchListener { _, event ->
-            // 始终消费，保证所有事件都喂给 GestureDetector（双击才判得出来）
+        touchLayer.setOnTouchListener { v, event ->
+            // 左右边缘 8% 内按下：整次手势归边缘滑动，不再喂给 GestureDetector
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val w = v.width
+                    val edge = w * SIDE_GESTURE_WIDTH_RATIO
+                    sideGesture = when {
+                        w <= 0 -> SIDE_GESTURE_NONE
+                        event.x <= edge -> SIDE_GESTURE_BRIGHTNESS
+                        event.x >= w - edge -> SIDE_GESTURE_VOLUME
+                        else -> SIDE_GESTURE_NONE
+                    }
+                    if (sideGesture != SIDE_GESTURE_NONE) {
+                        sideGestureStartY = event.y
+                        sideGestureLastValue = -1
+                        if (sideGesture == SIDE_GESTURE_BRIGHTNESS) {
+                            beginBrightnessGesture()
+                        } else {
+                            sideGestureStartVolume = currentVolumePercent()
+                        }
+                        return@setOnTouchListener true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> if (sideGesture != SIDE_GESTURE_NONE) {
+                    updateSideGesture(event.y, v.height)
+                    return@setOnTouchListener true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (sideGesture != SIDE_GESTURE_NONE) {
+                    sideGesture = SIDE_GESTURE_NONE
+                    return@setOnTouchListener true
+                }
+            }
+            // 非边缘手势（或边缘手势之外的事件）：始终消费，保证所有事件都喂给 GestureDetector（双击才判得出来）
             detector.onTouchEvent(event)
             true
         }
+    }
+
+    // ---------------- 左右边缘滑动：左亮度、右音量 ----------------
+
+    /** 媒体音量百分比 0~100，和 Desk 的 volumePercentView 同一套换算 */
+    private fun currentVolumePercent(): Int {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return 0
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return 0
+        return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)
+            .roundToInt()
+            .coerceIn(0, 100)
+    }
+
+    private fun setVolumePercent(percent: Int) {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return
+        val volume = (max * percent.coerceIn(0, 100) / 100f).roundToInt()
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+    }
+
+    private fun canWriteSystemBrightness(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)
+
+    private fun readSystemBrightness(): Int = try {
+        Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS).coerceIn(0, 255)
+    } catch (_: Exception) {
+        128
+    }
+
+    private fun beginBrightnessGesture() {
+        sideGestureUseSystemBrightness = canWriteSystemBrightness()
+        val systemBrightness = readSystemBrightness()
+        sideGestureStartBrightness = if (sideGestureUseSystemBrightness) {
+            clearWindowBrightnessOverride()
+            systemBrightness / 255f
+        } else {
+            val override = window.attributes.screenBrightness
+            if (override >= 0f) override else systemBrightness / 255f
+        }.coerceIn(0f, 1f)
+    }
+
+    private fun clearWindowBrightnessOverride() {
+        val attributes = window.attributes
+        if (attributes.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            attributes.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = attributes
+        }
+    }
+
+    private fun updateSideGesture(y: Float, height: Int) {
+        if (height <= 0) return
+        val fullSwipe = height * SIDE_GESTURE_FULL_SWIPE_HEIGHT_RATIO
+        // 相对滑动：以按下时为起点，上滑为正、下滑为负
+        val fraction = (sideGestureStartY - y) / fullSwipe
+        when (sideGesture) {
+            SIDE_GESTURE_VOLUME -> {
+                val target = (sideGestureStartVolume + fraction * 100f).roundToInt().coerceIn(0, 100)
+                if (target == sideGestureLastValue) return
+                sideGestureLastValue = target
+                setVolumePercent(target)
+            }
+            SIDE_GESTURE_BRIGHTNESS -> {
+                val target = ((sideGestureStartBrightness + fraction) * 255f).roundToInt().coerceIn(0, 255)
+                if (target == sideGestureLastValue) return
+                sideGestureLastValue = target
+                applyGestureBrightness(target)
+            }
+        }
+    }
+
+    private fun applyGestureBrightness(brightness: Int) {
+        if (sideGestureUseSystemBrightness) {
+            val written = try {
+                Settings.System.putInt(
+                    contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                ) && Settings.System.putInt(
+                    contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    brightness
+                )
+            } catch (_: Exception) {
+                false
+            }
+            if (written) {
+                clearWindowBrightnessOverride()
+                return
+            }
+            // 系统拒绝写入时本次滑动回退为应用内亮度
+            sideGestureUseSystemBrightness = false
+        }
+        val attributes = window.attributes
+        attributes.screenBrightness = brightness / 255f
+        window.attributes = attributes
     }
 
     private fun lockScreen() {
