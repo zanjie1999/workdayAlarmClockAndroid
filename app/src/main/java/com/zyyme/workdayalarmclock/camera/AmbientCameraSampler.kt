@@ -43,7 +43,7 @@ internal class AmbientCameraSampler(
         cameraHandler = Handler(cameraThread!!.looper)
         cameraHandler?.post {
             try {
-                val index = findFrontCamera() ?: throw IllegalStateException("没有前置摄像头")
+                val index = findCamera() ?: throw IllegalStateException("没有可用摄像头")
                 val opened = Camera.open(index)
                 camera = opened
                 val parameters = opened.parameters
@@ -151,13 +151,16 @@ internal class AmbientCameraSampler(
         cameraHandler = null
     }
 
-    private fun findFrontCamera(): Int? {
+    /** 默认优先前置摄像头；没有前置时用第一个可用摄像头 */
+    private fun findCamera(): Int? {
         val info = Camera.CameraInfo()
+        var first = -1
         for (index in 0 until Camera.getNumberOfCameras()) {
             Camera.getCameraInfo(index, info)
             if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) return index
+            if (first < 0) first = index
         }
-        return null
+        return if (first >= 0) first else null
     }
 
     private fun aspectRatio(size: Camera.Size): Double {

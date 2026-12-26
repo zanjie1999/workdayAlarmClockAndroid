@@ -24,7 +24,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 实现使用前摄像头估算亮度，控制屏幕亮度
+ * 实现使用摄像头（默认优先前置）估算亮度，控制屏幕亮度
  */
 internal class AmbientBrightnessController(
     context: Context,

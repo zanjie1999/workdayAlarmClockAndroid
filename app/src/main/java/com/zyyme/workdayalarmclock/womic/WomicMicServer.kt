@@ -1064,7 +1064,7 @@ object WomicMicServer {
                 denoise = denoise,
                 autoGain = autoGain,
                 aiDenoise = aiDenoise,
-                onPcm = { samples, length -> onFallbackPcm(samples, length, fallbackRate) },
+                onPcm = { samples, length, rate -> onFallbackPcm(samples, length, rate) },
                 onError = { message ->
                     log("WoMic：$message")
                     ctrlHandler?.postDelayed({ onFallbackCaptureError() }, 300L)
@@ -1074,7 +1074,7 @@ object WomicMicServer {
             if (created.start()) {
                 fallbackCapture = created
                 log(
-                    "WoMic：${fallbackRate / 1000}k 兜底麦克风已就绪" +
+                    "WoMic：${created.activeSampleRate / 1000}k 兜底麦克风已就绪" +
                             "（WoMic麦克风设置：降噪=$denoise 自动增益=$autoGain AI降噪=$aiDenoise）"
                 )
             } else {
