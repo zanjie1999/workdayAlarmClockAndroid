@@ -11,8 +11,8 @@ android {
         applicationId "com.zyyme.workdayalarmclock"
         minSdk 14
         targetSdk 32
-        versionCode 195
-        versionName "62.2"
+        versionCode 196
+        versionName "62.3"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
