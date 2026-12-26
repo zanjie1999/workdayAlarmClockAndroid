@@ -412,6 +412,16 @@ Android之外的系统，如果需要图形界面时再装 LVGL：把LVGL二进�
 点击顶栏空白的地方可以进入 [时钟模式](#时钟模式)，  
 点击时间可以切换保持亮屏，点击日期可以切换浅色和深色主题
 
+### 手动授权部分权限
+如果你的设置精简了设置，导致打不开设置项，可以用adb授权
+```
+# 辅助功能（开机启动，自动更新，AI操作屏幕）
+adb shell settings put secure enabled_accessibility_services com.zyyme.workdayalarmclock/com.zyyme.workdayalarmclock.MeAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+# 设备管理员（锁屏用的）
+adb shell dpm set-active-admin com.zyyme.workdayalarmclock/.MeDeviceAdminReceiver
+```
+
 
 ## 指令
 ```shell
