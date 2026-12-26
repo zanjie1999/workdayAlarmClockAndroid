@@ -350,6 +350,13 @@
                             android:overScrollMode="never"
                             android:scrollbars="none" />
 
+                        <com.zyyme.workdayalarmclock.PlaylistEmptyView
+                            android:id="@+id/queue_empty"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center_horizontal"
+                            android:visibility="gone" />
+
                         <TextView
                             android:id="@+id/queue_footer"
                             android:layout_width="match_parent"

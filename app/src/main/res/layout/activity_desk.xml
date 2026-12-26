@@ -526,14 +526,26 @@
                 android:paddingRight="8dp"
                 android:paddingBottom="6dp">
 
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/desk_queue_list"
+                <FrameLayout
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:clipToPadding="false"
-                    android:overScrollMode="never"
-                    android:scrollbars="none" />
+                    android:layout_weight="1">
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/desk_queue_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:scrollbars="none" />
+
+                    <com.zyyme.workdayalarmclock.PlaylistEmptyView
+                        android:id="@+id/desk_queue_empty"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <TextView
                     android:id="@+id/desk_queue_footer"

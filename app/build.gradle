@@ -130,6 +130,8 @@ dependencies {
     implementation 'org.slf4j:slf4j-nop:1.7.36'
     // 纯 Java 的 Opus 编解码，不需要 NDK
     implementation 'io.github.jaredmdobson:concentus:1.0.2'
+    // 播放列表为空时显示的访问地址二维码
+    implementation 'com.google.zxing:core:3.3.3'
     // JVM 单测里跑 org.json
     testImplementation 'org.json:json:20180813'
 }

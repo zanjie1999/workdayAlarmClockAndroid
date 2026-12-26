@@ -158,6 +158,53 @@ class MeService : Service() {
 
         val logBuilder = StringBuilder()
 
+        private const val DEFAULT_CONSOLE_PORT_SUFFIX = ":8080"
+
+        /** Go 输出的 Web 端口（含冒号，如 :8080），收到 PORT 行后更新 */
+        @Volatile private var consolePortSuffix = DEFAULT_CONSOLE_PORT_SUFFIX
+
+        /** Go 启动后输出 PORT 8080 这样的行，这里只记录端口，IP 每次按当前网络实时获取 */
+        fun onConsolePort(value: String) {
+            val port = value.trim().toIntOrNull() ?: return
+            if (port in 1..65535) {
+                consolePortSuffix = ":$port"
+            }
+        }
+
+        fun getRealtimeIp(): String {
+            try {
+                val interfaces = NetworkInterface.getNetworkInterfaces()
+                while (interfaces.hasMoreElements()) {
+                    val intf = interfaces.nextElement()
+                    if (!intf.isUp || intf.isLoopback) continue
+                    for (addr in intf.inetAddresses) {
+                        if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("workdayAlarmClock", "获取IP失败", e)
+            }
+            return "在Wi-Fi设置查看IP"
+        }
+
+        private fun isIpv4(ip: String): Boolean {
+            val parts = ip.split(".")
+            if (parts.size != 4) return false
+            return parts.all { p ->
+                p.isNotEmpty() && p.length <= 3 && (p.toIntOrNull() ?: -1) in 0..255
+            }
+        }
+
+        /** 当前设备实时 IP + Go 保存的端口；拿不到 IP 时回退本机默认地址 */
+        fun consoleHostUrl(): String {
+            val ip = getRealtimeIp()
+            return if (isIpv4(ip)) "http://$ip$consolePortSuffix" else "http://127.0.0.1$consolePortSuffix"
+        }
+
+        fun consoleUrl(path: String): String = consoleHostUrl() + path
+
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
         const val ACTION_NEXT = "com.zyyme.workdayalarmclock.ACTION_NEXT"
         const val ACTION_PREVIOUS = "com.zyyme.workdayalarmclock.ACTION_PREVIOUS"
@@ -1779,26 +1826,7 @@ class MeService : Service() {
     }
 
 
-    fun getIp(): String {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-
-        while (interfaces.hasMoreElements()) {
-            val intf = interfaces.nextElement()
-
-            if (!intf.isUp || intf.isLoopback)
-                continue
-
-            for (addr in intf.inetAddresses) {
-                if (!addr.isLoopbackAddress &&
-                    addr is Inet4Address
-                ) {
-                    return addr.hostAddress
-                }
-            }
-        }
-
-        return "在Wi-Fi设置查看IP"
-    }
+    fun getIp(): String = getRealtimeIp()
 
     fun print2LogView(inp:String) {
         // go获取不到ip，得靠Android了
@@ -1895,6 +1923,9 @@ class MeService : Service() {
                 lastSetVol = set
                 print2LogView("音量最高" + max + "对应" + per + "%设置为" + set)
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, set, AudioManager.FLAG_SHOW_UI);
+            } else if (s.startsWith("PORT ")) {
+                onConsolePort(s.substring(5))
+                PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("WEATHER ")) {
                 weatherText = s.substring(8).trim()
             } else if (s == "WEATHERAL" || s.startsWith("WEATHERAL ")) {

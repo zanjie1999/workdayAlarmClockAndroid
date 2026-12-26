@@ -167,6 +167,7 @@ class DeskActivity : AppCompatActivity() {
     private lateinit var queueCard: FrameLayout
     private lateinit var queueList: RecyclerView
     private lateinit var queueFooter: TextView
+    private lateinit var queueEmpty: PlaylistEmptyView
     private lateinit var queueAdapter: PlayQueueAdapter
     private var queueOpen = false
     private val queueListener = object : PlayQueueStore.Listener {
@@ -428,14 +429,12 @@ class DeskActivity : AppCompatActivity() {
         if (!::queueAdapter.isInitialized) return
         val items = PlayQueueStore.items()
         queueAdapter.submit(items, PlayQueueStore.first)
-        val text = when {
-            PlayQueueStore.loading -> "加载中…"
-            items.isEmpty() -> "没有待播放歌曲"
-            else -> ""
-        }
+        val loading = PlayQueueStore.loading
+        val text = if (loading) "加载中…" else ""
         if (queueFooter.text.toString() != text) queueFooter.text = text
         val visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         if (queueFooter.visibility != visibility) queueFooter.visibility = visibility
+        queueEmpty.setEmptyVisible(!loading && items.isEmpty())
     }
 
     override fun onResume() {
@@ -557,6 +556,8 @@ class DeskActivity : AppCompatActivity() {
         queueCard = findViewById(R.id.desk_queue_card)
         queueList = findViewById(R.id.desk_queue_list)
         queueFooter = findViewById(R.id.desk_queue_footer)
+        queueEmpty = findViewById(R.id.desk_queue_empty)
+        queueEmpty.setHintColor(0x99FFFFFF.toInt())
         queueList.layoutManager = LinearLayoutManager(this)
         queueAdapter = PlayQueueAdapter { item ->
             PlayQueueStore.jump(item.index)
@@ -881,7 +882,7 @@ class DeskActivity : AppCompatActivity() {
                         ensureLyricsRefresh(MeService.me?.getPlaybackPosition())
                     }
                     which == playlistItemIndex -> startActivity(Intent(this, WebActivity::class.java).apply {
-                        putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html")
+                        putExtra(WebActivity.EXTRA_URL, MeService.consoleUrl("/playlist.html"))
                     })
                     which == returnItemIndex -> returnToMain()
                 }

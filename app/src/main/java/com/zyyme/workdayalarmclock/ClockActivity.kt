@@ -186,6 +186,7 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var queuePanel: LinearLayout
     private lateinit var queueList: RecyclerView
     private lateinit var queueFooter: TextView
+    private lateinit var queueEmpty: PlaylistEmptyView
     private lateinit var queueAdapter: PlayQueueAdapter
     private var queueSideBySide = false
     /** 只有小屏/圆屏才让外层整张卡片上下滚（初始看播放控件，上滑露出列表）；普通竖屏播放控件固定，列表自己滚 */
@@ -1074,6 +1075,8 @@ class ClockActivity : AppCompatActivity() {
         queuePanel = findViewById(R.id.queue_panel)
         queueList = findViewById(R.id.queue_list)
         queueFooter = findViewById(R.id.queue_footer)
+        queueEmpty = findViewById(R.id.queue_empty)
+        queueEmpty.setHintColor(0x99FFFFFF.toInt())
         playerCard.setOnClickListener { }
         // 列表和它里面可点的行都不要抢焦点：否则数据一变 RecyclerView 拿到焦点，
         // 外层 ScrollView 会自动滚到它那里，把上面的播放控件滚出屏幕
@@ -1156,14 +1159,12 @@ class ClockActivity : AppCompatActivity() {
         if (!::queueAdapter.isInitialized) return
         val items = PlayQueueStore.items()
         queueAdapter.submit(items, PlayQueueStore.first)
-        val text = when {
-            PlayQueueStore.loading -> "加载中…"
-            items.isEmpty() -> "没有待播放歌曲"
-            else -> ""
-        }
+        val loading = PlayQueueStore.loading
+        val text = if (loading) "加载中…" else ""
         if (queueFooter.text.toString() != text) queueFooter.text = text
         val visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         if (queueFooter.visibility != visibility) queueFooter.visibility = visibility
+        queueEmpty.setEmptyVisible(!loading && items.isEmpty())
     }
 
     /** 时间层/播放器一起收掉；吧唧模式下收完只剩壁纸 */

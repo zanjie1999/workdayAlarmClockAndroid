@@ -18,11 +18,13 @@ import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.Menu
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -97,6 +99,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var logView: TextView
     private lateinit var logScrollView: ScrollView
     private lateinit var playButton: ImageView
+    private lateinit var qrOverlay: FrameLayout
+    private lateinit var mainQrView: PlaylistEmptyView
+    private var toolbarTouchY = 0f
     private var settingsPopupMenu: PopupMenu? = null
     private var openAmbientDialogAfterPermission = false
     /** 等麦克风权限的开关，授权回来后自动置为开 */
@@ -242,6 +247,13 @@ class MainActivity : AppCompatActivity() {
         setSupportActionBar(findViewById(R.id.toolbar));
         logView = findViewById(R.id.logView)
         logScrollView = findViewById(R.id.scrollView)
+        qrOverlay = findViewById(R.id.qr_overlay)
+        mainQrView = findViewById(R.id.main_qr)
+        mainQrView.setHintColor(0xCCFFFFFF.toInt())
+        qrOverlay.setOnClickListener {
+            qrOverlay.visibility = View.GONE
+            mainQrView.setQrVisible(false)
+        }
 
         // 存储空间权限 Android11
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
@@ -348,9 +360,22 @@ class MainActivity : AppCompatActivity() {
             if (!isFinishing) getOrCreateSettingsMenu(menuIcon)
         }
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        toolbar.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_DOWN) {
+                toolbarTouchY = event.y
+            }
+            false
+        }
         toolbar.setOnClickListener {
-            val intent = MeSettings.createClockIntent(this)
-            startActivity(intent)
+            val touchedY = toolbarTouchY
+            toolbarTouchY = 0f
+            if (touchedY >= toolbar.height / 2f) {
+                mainQrView.setQrVisible(true)
+                qrOverlay.visibility = View.VISIBLE
+            } else {
+                val intent = MeSettings.createClockIntent(this)
+                startActivity(intent)
+            }
         }
         toolbar.setOnLongClickListener {
             val intent = Intent(this, AppListActivity::class.java)
@@ -441,7 +466,7 @@ class MainActivity : AppCompatActivity() {
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == OPEN_HELP) {
                 startActivity(Intent(this, WebActivity::class.java).apply {
-                    putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
+                    putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
                 })
                 return@setOnMenuItemClickListener true
             } else if (menuItem.itemId == OPEN_WEB) {

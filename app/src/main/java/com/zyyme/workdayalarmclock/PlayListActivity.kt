@@ -27,6 +27,7 @@ class PlayListActivity : AppCompatActivity() {
     private lateinit var queueList: RecyclerView
     private lateinit var queueAdapter: PlayListAdapter
     private lateinit var tvStatus: TextView
+    private lateinit var emptyView: PlaylistEmptyView
     private lateinit var btnBack: ImageButton
     private lateinit var btnPlay: ImageButton
     private lateinit var btnLike: ImageButton
@@ -59,6 +60,7 @@ class PlayListActivity : AppCompatActivity() {
         }
         queueList = findViewById(R.id.rv_playlist)
         tvStatus = findViewById(R.id.tv_playlist_status)
+        emptyView = findViewById(R.id.playlist_empty)
         queueList.layoutManager = LinearLayoutManager(this)
         queueAdapter = PlayListAdapter { item ->
             PlayQueueStore.jump(item.index)
@@ -202,14 +204,12 @@ class PlayListActivity : AppCompatActivity() {
         if (!::queueAdapter.isInitialized) return
         items = PlayQueueStore.items()
         queueAdapter.submit(items, PlayQueueStore.first)
-        val status = when {
-            PlayQueueStore.loading -> "加载中…"
-            items.isEmpty() -> "没有待播放歌曲"
-            else -> ""
-        }
+        val loading = PlayQueueStore.loading
+        val status = if (loading) "加载中…" else ""
         if (tvStatus.text.toString() != status) tvStatus.text = status
         val visible = if (status.isEmpty()) View.GONE else View.VISIBLE
         if (tvStatus.visibility != visible) tvStatus.visibility = visible
+        emptyView.setEmptyVisible(!loading && items.isEmpty())
         // 首次拿到列表时把焦点落到当前播放那一行，方便直接上下浏览
         if (!initialFocusDone && items.isNotEmpty()) {
             initialFocusDone = true
