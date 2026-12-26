@@ -19,6 +19,9 @@ import kotlin.math.tanh
  *   而不是被当成语音；
  * - 升慢降快：需要更多增益时每帧只挪一小步（护住安静段的底噪），需要更少增益时立刻让路——
  * - **每帧按峰值反推增益上限**：`峰值 + 增益 <= [PEAK_CEILING_DB]`，超了当场钳下来、不等爬坡。
+ * - **放大后的噪声底也封顶**：`噪声底 + 增益 <= [NOISE_CEILING_DB]`，安静段底噪不会被同一份
+ *   人声增益一起顶到人声那么响；数字静音帧（采集启动/降噪垫的 0）不参与噪声底跟踪，
+ *   否则噪声底会瞬间掉到 -120dB，后面的正常底噪全被误判成语音、增益直接顶满。
  * - 只提不降（增益 >= 0dB），压峰值交给末端软限幅——硬削在 Opus 里会变成刺耳的爆音。
  *
  * 成本：每 20ms 帧一次 sqrt/log，每样本一次乘加，A7 上可以忽略。
@@ -68,24 +71,32 @@ class AutoGain {
     }
 
     private fun updateGain(levelDb: Float) {
-        // 噪声底：变低立刻跟上，变高每帧最多爬一点。
-        // 这样「一直有声音」不会把底噪慢慢顶到人声的位置，句间一停顿又把底噪拉回真实值。
-        if (!started) {
-            noiseFloorDb = levelDb
-            started = true
-        } else if (levelDb < noiseFloorDb) {
-            noiseFloorDb = levelDb
-        } else {
-            noiseFloorDb = minOf(levelDb, noiseFloorDb + NOISE_RISE_DB)
-        }
-        // 只有明显高于噪声底才当人在说话，安静段的电平不参与增益计算
-        if (levelDb > noiseFloorDb + SPEECH_MARGIN_DB) {
-            val target = (TARGET_DB - levelDb).coerceIn(0f, MAX_GAIN_DB)
-            gainDb = when {
-                !converged -> target.also { converged = true }
-                target > gainDb -> minOf(target, gainDb + RISE_STEP_DB)
-                else -> maxOf(target, gainDb - FALL_STEP_DB)
+        // 数字静音（采集刚启动、降噪模型预热垫的零）不能用来当噪声底：
+        // 否则噪声底会瞬间掉到 -120dB，之后的正常底噪全被当成语音，增益直接顶满
+        if (levelDb > NOISE_TRACK_GATE_DB) {
+            // 噪声底：变低立刻跟上，变高每帧最多爬一点。
+            // 这样「一直有声音」不会把底噪慢慢顶到人声的位置，句间一停顿又把底噪拉回真实值。
+            if (!started) {
+                noiseFloorDb = levelDb
+                started = true
+            } else if (levelDb < noiseFloorDb) {
+                noiseFloorDb = levelDb
+            } else {
+                noiseFloorDb = minOf(levelDb, noiseFloorDb + NOISE_RISE_DB)
             }
+            // 只有明显高于噪声底才当人在说话，安静段的电平不参与增益计算
+            if (levelDb > noiseFloorDb + SPEECH_MARGIN_DB) {
+                val target = (TARGET_DB - levelDb).coerceIn(0f, MAX_GAIN_DB)
+                gainDb = when {
+                    !converged -> target.also { converged = true }
+                    target > gainDb -> minOf(target, gainDb + RISE_STEP_DB)
+                    else -> maxOf(target, gainDb - FALL_STEP_DB)
+                }
+            }
+            // 噪声底天花板：放大后的底噪不许越过 NOISE_CEILING_DB，
+            // 配合人声目标 TARGET_DB，安静段底噪至少比人声低 18dB
+            val byNoise = (NOISE_CEILING_DB - noiseFloorDb).coerceIn(0f, MAX_GAIN_DB)
+            if (byNoise < gainDb) gainDb = byNoise
         }
         // 峰值钳制：不管这一帧被判成语音还是音乐，乘上增益之后的峰值都不许越过天花板。
         // 放在爬坡之后、应用之前，所以是「当场」生效，最多影响当前帧的 20ms 过渡。
@@ -155,6 +166,12 @@ class AutoGain {
          * 超过就当场钳住。留 3dB 余量给帧内过渡和 Opus 的编码过冲。
          */
         private const val PEAK_CEILING_DB = -3f
+
+        /** 放大后的噪声底上限（dBFS RMS）。配合 TARGET_DB=-22，保证安静段底噪至少比人声低 18dB */
+        private const val NOISE_CEILING_DB = -40f
+
+        /** 低于这个电平（dBFS RMS）的帧当作数字静音，不参与噪声底跟踪和语音判定 */
+        private const val NOISE_TRACK_GATE_DB = -90f
 
         /** 噪声底每帧最多爬多少 dB（20ms 一帧 → 约 1dB/s） */
         private const val NOISE_RISE_DB = 0.02f
