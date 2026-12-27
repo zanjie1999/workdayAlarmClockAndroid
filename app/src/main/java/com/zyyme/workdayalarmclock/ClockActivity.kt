@@ -551,6 +551,11 @@ class ClockActivity : AppCompatActivity() {
             // 计算一下实际的宽和高存起来
             MeService.me?.fbinfoX = rootLayout.width
             MeService.me?.fbinfoY = rootLayout.height
+
+            // 总有人不看文档
+            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
         }
 
 

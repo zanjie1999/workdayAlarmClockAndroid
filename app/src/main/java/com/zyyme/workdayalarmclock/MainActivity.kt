@@ -385,6 +385,11 @@ class MainActivity : AppCompatActivity() {
         toolbar.post {
             // 稍微晚点，等等MeService
             toolbar.subtitle = MeService.me?.getIp() + "咩咩"
+
+            // 总有人不看文档
+            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -664,7 +669,9 @@ class MainActivity : AppCompatActivity() {
     private fun openAccessibilitySettings() {
         try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(this, "请开启工作咩闹钟辅助功能\n如果提示“受限制的设置”，请在系统设置\n“应用”中找到工作咩闹钟，并在右上角菜单“允许受限制的设置”", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请开启工作咩闹钟辅助功能", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "如果提示“受限制的设置”，请在系统设置，“应用”中", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "找到工作咩闹钟，并在右上角菜单“允许受限制的设置”", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             try {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
@@ -2015,9 +2022,10 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing) {
             return
         }
+        // 总有人不看文档
         AlertDialog.Builder(this)
             .setTitle("允许后台运行")
-            .setMessage("系统在息屏后会限制后台网络并推迟闹钟。将本应用加入电池优化白名单，闹钟和局域网访问才稳定。")
+            .setMessage("系统在息屏后会限制网络并推迟闹钟唤醒，将本应用加入电池优化白名单，闹钟和局域网访问才稳定\n在哔哩哔哩/公众号关注 郑羊羊 查看使用教程\n免费开源，禁止商用，如为购买所得，请举报退款")
             .setPositiveButton("去设置") { _, _ ->
                 try {
                     startActivity(

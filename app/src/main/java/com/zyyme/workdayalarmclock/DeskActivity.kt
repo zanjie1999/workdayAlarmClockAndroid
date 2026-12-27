@@ -363,6 +363,11 @@ class DeskActivity : AppCompatActivity() {
             val content = findViewById<View>(android.R.id.content)
             MeService.me?.fbinfoX = content.width
             MeService.me?.fbinfoY = content.height
+
+            // 总有人不看文档
+            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
         }
         handler.post(nonLyricsRefreshRunnable)
         scheduleHourlyUpdates()
