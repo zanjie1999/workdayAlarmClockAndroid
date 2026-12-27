@@ -55,7 +55,9 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.widget.NestedScrollView
 import androidx.core.widget.TextViewCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -180,7 +182,7 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var playButton: ImageView
     // 单张卡片：播放控件 + 待播放列表
     private lateinit var playerCard: FrameLayout
-    private lateinit var playerCardScroll: ScrollView
+    private lateinit var playerCardScroll: NestedScrollView
     private lateinit var playerCardContent: LinearLayout
     private lateinit var playerCardDivider: View
     private lateinit var queuePanel: LinearLayout
@@ -725,7 +727,9 @@ class ClockActivity : AppCompatActivity() {
         MeService.me?.fbinfoX = realWidthPixels
         MeService.me?.fbinfoY = realHeightPixels
         isVerticalLayout = displayMetrics.heightPixels / displayMetrics.widthPixels.toFloat() > 1.15 ||  MeSettings.isEnabled(this, MeSettings.KEY_VERTICAL)
-        val isRound = rootLayout.height == rootLayout.width || MeSettings.isEnabled(this, MeSettings.KEY_ROUND)
+        // 强制圆屏布局 会反转计算结果 这样方屏手表勾上就不会显示圆形的控件
+        val autoRound = rootLayout.height == rootLayout.width
+        val isRound = if (MeSettings.isEnabled(this, MeSettings.KEY_ROUND)) !autoRound else autoRound
         isRoundScreen = isRound
         circularMusicProgress.visibility = if (isRound) View.VISIBLE else View.GONE
         Log.d("ClockActivity", "realHeight: $realHeightPixels realWidth: ${realWidthPixels} height: ${displayMetrics.heightPixels} width: ${displayMetrics.widthPixels} density: ${displayMetrics.density} 比例:${displayMetrics.heightPixels / displayMetrics.widthPixels.toFloat()}")
@@ -836,8 +840,12 @@ class ClockActivity : AppCompatActivity() {
         val sideBySide = contentWidth > contentHeight &&
             contentWidth >= panelWidth * 2 + dividerPx + marginPx * 2
         queueSideBySide = sideBySide
-        // 普通竖屏：卡片内上面播放控件固定，下面列表自己滚动；只有小屏/圆屏才整卡上下滚
-        val scrollStacked = !sideBySide && (isRoundScreen || tinyScreen)
+        val availableHeight = (contentHeight - marginPx * 2).coerceAtLeast(panelHeight)
+        // 非圆屏上下排但屏幕高度装不下两个方形（播放控件 + 列表）时，和圆屏/小屏一样整卡连起来滚，
+        // 否则列表只剩一条缝根本没法看
+        val needCardScroll = !isRoundScreen && availableHeight < panelHeight * 2 + dividerPx
+        // 普通竖屏：卡片内上面播放控件固定，下面列表自己滚动；小屏/圆屏/装不下两个方形才整卡上下滚
+        val scrollStacked = !sideBySide && (isRoundScreen || tinyScreen || needCardScroll)
         queueScrollStacked = scrollStacked
         val cardWidth: Int
         val cardHeight: Int
@@ -867,10 +875,22 @@ class ClockActivity : AppCompatActivity() {
                     cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                     cardTopMargin = top
                 }
+            } else if (tinyScreen) {
+                // 小屏全屏逻辑优先：保持原来的占满可用高度
+                cardWidth = panelWidth
+                cardHeight = minOf(availableHeight, panelHeight * 2)
+                cardGravity = Gravity.CENTER
+                cardTopMargin = 0
+            } else if (contentWidth == contentHeight) {
+                // 方屏：卡片用单个方形的大小（长等于宽），装不下的列表靠整卡滚动看
+                cardWidth = panelWidth
+                cardHeight = panelWidth
+                cardGravity = Gravity.CENTER
+                cardTopMargin = 0
             } else {
                 cardWidth = panelWidth
                 // 竖屏不占满整屏：卡片高度最多两个方块（上面播放控件 + 下面列表各占一个方块高）
-                val availableHeight = (contentHeight - marginPx * 2).coerceAtLeast(panelHeight)
+                // 装不下两个时高度就是可用高度，内容超出部分靠整卡滚动看
                 cardHeight = minOf(availableHeight, panelHeight * 2)
                 cardGravity = Gravity.CENTER
                 cardTopMargin = 0
@@ -916,7 +936,7 @@ class ClockActivity : AppCompatActivity() {
         }
         // 待播放列表区：
         // 左右并排/普通竖屏固定卡片时高度撑满剩余空间，列表自己滚；
-        // 小屏/圆屏整卡滚动时列表按内容撑开，跟着外层一起滚
+        // 小屏/圆屏/装不下两个方形时整卡滚动，列表按内容撑开，跟着外层一起滚
         val qpLp = queuePanel.layoutParams as? LinearLayout.LayoutParams
         if (qpLp != null) {
             val wantW = if (sideBySide) panelWidth else LinearLayout.LayoutParams.MATCH_PARENT
@@ -954,25 +974,29 @@ class ClockActivity : AppCompatActivity() {
         }
         if (isRoundScreen != roundPanelMaskApplied) {
             if (isRoundScreen) {
-                playerOverlay.background = roundPanelMask
-                playerCard.background = null
-                // 非全屏圆屏：内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外（API 21+，本项目圆屏设备均满足）
+                ViewCompat.setBackground(playerOverlay, roundPanelMask)
+                ViewCompat.setBackground(playerCard, null)
+                // 非全屏圆屏：内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外
                 // 小屏全屏时不需要额外裁剪，超出屏幕范围的部分本来就看不到，保持原样
-                if (!tinyScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    playerCard.outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(view: View, outline: Outline) {
-                            // 圆切屏时卡片高度比宽度小，圆的直径仍按宽度算，底部由卡片边界裁掉
-                            outline.setOval(0, 0, view.width, view.width)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    if (!tinyScreen) {
+                        playerCard.outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                // 圆切屏时卡片高度比宽度小，圆的直径仍按宽度算，底部由卡片边界裁掉
+                                outline.setOval(0, 0, view.width, view.width)
+                            }
                         }
+                        playerCard.clipToOutline = true
+                    } else {
+                        playerCard.clipToOutline = false
                     }
-                    playerCard.clipToOutline = true
-                } else {
-                    playerCard.clipToOutline = false
                 }
             } else {
-                playerOverlay.background = null
+                ViewCompat.setBackground(playerOverlay, null)
                 playerCard.setBackgroundResource(R.drawable.bg_player_panel)
-                playerCard.clipToOutline = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    playerCard.clipToOutline = false
+                }
             }
             roundPanelMaskApplied = isRoundScreen
         }

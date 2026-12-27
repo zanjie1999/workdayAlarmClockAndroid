@@ -151,7 +151,8 @@
             android:clickable="true"
             android:focusable="true">
 
-            <ScrollView
+            <!-- NestedScrollView：4.4 的系统 ScrollView 不能滚也会抢竖向拖动，里面列表就滑不动了 -->
+            <androidx.core.widget.NestedScrollView
                 android:id="@+id/player_card_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
@@ -369,7 +370,7 @@
                             android:visibility="gone" />
                     </LinearLayout>
                 </LinearLayout>
-            </ScrollView>
+            </androidx.core.widget.NestedScrollView>
         </FrameLayout>
     </FrameLayout>
 
