@@ -46,8 +46,6 @@ import com.zyyme.workdayalarmclock.wake.WakeWordDefaults
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiDeviceInfo
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 
@@ -387,9 +385,23 @@ class MainActivity : AppCompatActivity() {
             toolbar.subtitle = MeService.me?.getIp() + "咩咩"
 
             // 总有人不看文档
-            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+            if (MeSettings.zyymetip) {
+                Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+                MeSettings.zyymetip = false
+            }
+            if (MeSettings.zyymetip(this,"main")) {
+                listOf(
+                    "点击 右上角箭头 显示菜单",
+                    "点击 左上角IP地址 显示Web后台二维码",
+                    "Web后台 有更多详细设置",
+                    "点击 顶部空白区域 进入时钟模式",
+                    "更多操作请看 使用教程"
+                ).forEach { msg ->
+                    repeat(2) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                }
+            }
         }
     }
 
@@ -2025,7 +2037,7 @@ class MainActivity : AppCompatActivity() {
         // 总有人不看文档
         AlertDialog.Builder(this)
             .setTitle("允许后台运行")
-            .setMessage("系统在息屏后会限制网络并推迟闹钟唤醒，将本应用加入电池优化白名单，闹钟和局域网访问才稳定\n在哔哩哔哩/公众号关注 郑羊羊 查看使用教程\n免费开源，禁止商用，如为购买所得，请举报退款")
+            .setMessage("系统在息屏后会限制网络并推迟闹钟唤醒，将本应用加入电池优化白名单，闹钟和局域网访问才稳定。\n在哔哩哔哩/公众号关注 郑羊羊 查看使用教程。\n免费开源，禁止商用，如为购买所得，请举报退款！")
             .setPositiveButton("去设置") { _, _ ->
                 try {
                     startActivity(

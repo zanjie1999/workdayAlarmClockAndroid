@@ -553,9 +553,24 @@ class ClockActivity : AppCompatActivity() {
             MeService.me?.fbinfoY = rootLayout.height
 
             // 总有人不看文档
-            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+            if (MeSettings.zyymetip) {
+                Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+                MeSettings.zyymetip = false
+            }
+            if (MeSettings.zyymetip(this,"clock")) {
+                listOf(
+                    "点击屏幕 显示播放控件",
+                    "长按 任意位置熄屏",
+                    "向上滑动 播放控件 查看播放列表",
+                    "在时钟处 上划显示菜单",
+                    "在屏幕两侧边缘 上下滑动 调节亮度和音量",
+                    "更多操作请看 使用教程"
+                ).forEach { msg ->
+                    repeat(2) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                }
+            }
         }
 
 

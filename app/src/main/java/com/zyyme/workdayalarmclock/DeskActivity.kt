@@ -365,9 +365,23 @@ class DeskActivity : AppCompatActivity() {
             MeService.me?.fbinfoY = content.height
 
             // 总有人不看文档
-            Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
-            Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+            if (MeSettings.zyymetip) {
+                Toast.makeText(this, "在哔哩哔哩/公众号关注 郑羊羊 查看使用教程", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "免费开源，禁止商用，如为购买所得，请举报退款", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "访问：" + MeService.consoleHostUrl(), Toast.LENGTH_LONG).show()
+                MeSettings.zyymetip = false
+            }
+            if (MeSettings.zyymetip(this,"desk")) {
+                listOf(
+                    "点击右下角 歌曲名称 显示播放列表",
+                    "长按中间空白 显示菜单",
+                    "双击中间空白 熄屏",
+                    "在屏幕两侧边缘 上下滑动 调节亮度和音量",
+                    "更多操作请看 使用教程"
+                ).forEach { msg ->
+                    repeat(2) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                }
+            }
         }
         handler.post(nonLyricsRefreshRunnable)
         scheduleHourlyUpdates()

@@ -233,6 +233,17 @@ object MeSettings {
     val noScreenEnabled: Boolean
         get() = noScreenCache
 
+    var zyymetip = true
+
+    fun zyymetip(context: Context, key: String): Boolean {
+        val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        if (getString(context, "zyymetip_$key", "") != versionName) {
+            setString(context, "zyymetip_$key", versionName)
+            return true
+        }
+        return false
+    }
+
     @Synchronized
     fun ensureFlagsLoaded(context: Context) {
         if (flagsLoaded) return
