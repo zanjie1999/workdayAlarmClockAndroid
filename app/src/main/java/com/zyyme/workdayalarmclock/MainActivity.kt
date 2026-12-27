@@ -664,7 +664,7 @@ class MainActivity : AppCompatActivity() {
     private fun openAccessibilitySettings() {
         try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(this, "请开启工作咩闹钟辅助功能", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请开启工作咩闹钟辅助功能\n如果提示“受限制的设置”，请在系统设置，“应用”中找到工作咩闹钟，并在右上角菜单“允许受限制的设置”", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             try {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
