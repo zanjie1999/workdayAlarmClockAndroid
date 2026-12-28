@@ -374,6 +374,39 @@
         </FrameLayout>
     </FrameLayout>
 
+    <!-- 倒计时浮窗：抽屉里打开，点卡片外面就收起 -->
+    <FrameLayout
+        android:id="@+id/countdown_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/countdown_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#59000000" />
+
+        <FrameLayout
+            android:id="@+id/countdown_card"
+            android:layout_width="360dp"
+            android:layout_height="360dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_player_panel"
+            android:clickable="true"
+            android:focusable="true">
+
+            <include
+                android:id="@+id/clock_countdown_panel"
+                layout="@layout/view_countdown_panel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
+    </FrameLayout>
+
     <View
         android:id="@+id/drawer_scrim"
         android:layout_width="match_parent"
@@ -429,6 +462,28 @@
                 android:layout_weight="1"
                 android:gravity="center_vertical|start"
                 android:text="返回"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/row_countdown"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical|start"
+                android:text="倒计时"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
         </LinearLayout>

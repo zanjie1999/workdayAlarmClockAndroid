@@ -174,6 +174,22 @@ class DeskActivity : AppCompatActivity() {
         override fun onQueueChanged() = refreshQueueUi()
     }
 
+    // 倒计时浮窗（菜单打开，点外面收起，不自动隐藏）
+    private lateinit var countdownOverlay: FrameLayout
+    private lateinit var countdownScrim: View
+    private lateinit var countdownCard: FrameLayout
+    private lateinit var countdownPanel: CountdownPanel
+    private var countdownOpen = false
+    private val countdownListener = object : CountdownStore.Listener {
+        override fun onCountdownChanged() {
+            if (countdownOpen) countdownPanel.render()
+            // 到点时浮窗没开就弹出来（开着的由上面的 render 变成"时间到"）
+            if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
+                openCountdown()
+            }
+        }
+    }
+
     private var wallpaperBitmap: Bitmap? = null
     /** GIF 动图壁纸，交给系统的 AnimatedImageDrawable 自己逐帧播 */
     private var wallpaperAnimatedDrawable: Drawable? = null
@@ -404,10 +420,18 @@ class DeskActivity : AppCompatActivity() {
         startWallpaperAnimation()
         setFramebufferStreaming(FramebufferFrameRenderer.isStreaming())
         FramebufferFrameRenderer.requestLatestFrame()
+        CountdownStore.ensureLoaded(this)
+        CountdownStore.addListener(countdownListener)
+        // 到点那会儿不在这个界面：回来时把"时间到"补出来
+        if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
+            openCountdown()
+        }
     }
 
     override fun onStop() {
         isActivityStarted = false
+        CountdownStore.removeListener(countdownListener)
+        closeCountdown()
         closePlayQueue()
         stopWallpaperAnimation()
         releaseWallpaperPlayer()
@@ -418,6 +442,7 @@ class DeskActivity : AppCompatActivity() {
 
     private fun openPlayQueue() {
         if (!::queueOverlay.isInitialized || queueOpen) return
+        closeCountdown()
         queueOpen = true
         // 靠右下浮出，按屏幕收一下尺寸，小屏不至于占满
         val root = findViewById<View>(R.id.desk_root)
@@ -442,6 +467,35 @@ class DeskActivity : AppCompatActivity() {
         queueOverlay.visibility = View.GONE
         PlayQueueStore.removeListener(queueListener)
         PlayQueueStore.setActive(false)
+    }
+
+    // ---------------- 倒计时浮窗 ----------------
+
+    private fun openCountdown() {
+        if (!::countdownOverlay.isInitialized || countdownOpen) return
+        closePlayQueue()
+        countdownOpen = true
+        // 居中的卡片，按屏幕收一下尺寸，小屏不至于占满
+        val root = findViewById<View>(R.id.desk_root)
+        val w = root.width
+        val h = root.height
+        if (w > 0 && h > 0) {
+            val density = resources.displayMetrics.density
+            val lp = countdownCard.layoutParams
+            lp.width = minOf((380 * density).toInt(), (w * 0.55f).toInt())
+            lp.height = minOf((360 * density).toInt(), (h * 0.85f).toInt())
+            countdownCard.layoutParams = lp
+        }
+        countdownOverlay.visibility = View.VISIBLE
+        countdownPanel.attach()
+    }
+
+    /** 收起只是隐藏，倒计时状态不动、继续跑 */
+    private fun closeCountdown() {
+        if (!::countdownOverlay.isInitialized || !countdownOpen) return
+        countdownOpen = false
+        countdownOverlay.visibility = View.GONE
+        countdownPanel.detach()
     }
 
     private fun refreshQueueUi() {
@@ -589,6 +643,14 @@ class DeskActivity : AppCompatActivity() {
             }
         })
         queueScrim.setOnClickListener { closePlayQueue() }
+
+        countdownOverlay = findViewById(R.id.desk_countdown_overlay)
+        countdownScrim = findViewById(R.id.desk_countdown_scrim)
+        countdownCard = findViewById(R.id.desk_countdown_card)
+        countdownPanel = CountdownPanel(this, findViewById(R.id.desk_countdown_panel)) { closeCountdown() }
+        countdownScrim.setOnClickListener { closeCountdown() }
+        countdownOverlay.setOnClickListener { closeCountdown() }
+        countdownCard.setOnClickListener { }
     }
 
     private fun bindActions() {
@@ -827,14 +889,22 @@ class DeskActivity : AppCompatActivity() {
         val maskEnabled = MeSettings.isEnabled(this, MeSettings.KEY_DESK_MASK)
         val lightText = MeSettings.isEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, true)
         val keepScreenOn = MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)
-        val items = mutableListOf(
-            "应用列表",
-            "设置壁纸",
-            "深色遮罩：${if (maskEnabled) "开" else "关"}",
-            "文字颜色：${if (lightText) "白色" else "黑色"}",
-            "屏幕常亮：${if (keepScreenOn) "开" else "关"}",
-            "歌词/信息显示：${lyricsPositionNames[lyricsPosition]}",
-        )
+        val items = mutableListOf<String>()
+        val countdownItemIndex = items.size
+        items += "倒计时"
+        val appListIndex = items.size
+        items += "应用列表"
+        val wallpaperIndex = items.size
+        items += "设置壁纸"
+        val maskItemIndex = items.size
+        items += "深色遮罩：${if (maskEnabled) "开" else "关"}"
+        val textColorItemIndex = items.size
+        items += "文字颜色：${if (lightText) "白色" else "黑色"}"
+        val keepScreenItemIndex = items.size
+        items += "屏幕常亮：${if (keepScreenOn) "开" else "关"}"
+        val lyricsPositionItemIndex = items.size
+        items += "歌词/信息显示：${lyricsPositionNames[lyricsPosition]}"
+        val slotItemStartIndex = items.size
         slotNames.forEachIndexed { slot, name ->
             items += "$name：${slotContentName(slotValues[slot], slotContentNames)}"
         }
@@ -859,23 +929,27 @@ class DeskActivity : AppCompatActivity() {
         val dialog = AlertDialog.Builder(this)
             .setItems(items.toTypedArray()) { _, which ->
                 when {
-                    which == 0 -> openAppList()
-                    which == 1 -> chooseWallpaper()
-                    which == 2 -> {
+                    which == countdownItemIndex -> openCountdown()
+                    which == appListIndex -> openAppList()
+                    which == wallpaperIndex -> chooseWallpaper()
+                    which == maskItemIndex -> {
                         MeSettings.setEnabled(this, MeSettings.KEY_DESK_MASK, !maskEnabled)
                         applyMask()
                     }
-                    which == 3 -> {
+                    which == textColorItemIndex -> {
                         MeSettings.setEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, !lightText)
                         applyTextStyle()
                     }
-                    which == 4 -> {
+                    which == keepScreenItemIndex -> {
                         val enabled = !keepScreenOn
                         MeSettings.setEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON, enabled)
                         applyKeepScreenOnState(enabled)
                     }
-                    which == 5 -> showLyricsPositionDialog(lyricsPositionNames, lyricsPosition)
-                    which in 6..9 -> showSlotContentDialog(which - 6, slotNames[which - 6], slotContentNames)
+                    which == lyricsPositionItemIndex -> showLyricsPositionDialog(lyricsPositionNames, lyricsPosition)
+                    which in slotItemStartIndex until slotItemStartIndex + slotNames.size -> {
+                        val slot = which - slotItemStartIndex
+                        showSlotContentDialog(slot, slotNames[slot], slotContentNames)
+                    }
                     which == nextWallpaperItemIndex -> advanceAutoWallpaper()
                     which == noSecondsItemIndex -> {
                         MeSettings.setEnabled(
@@ -901,7 +975,7 @@ class DeskActivity : AppCompatActivity() {
                         ensureLyricsRefresh(MeService.me?.getPlaybackPosition())
                     }
                     which == playlistItemIndex -> startActivity(Intent(this, WebActivity::class.java).apply {
-                        putExtra(WebActivity.EXTRA_URL, MeService.consoleUrl("/playlist.html"))
+                        putExtra(WebActivity.EXTRA_URL, MeService.consoleLocalUrl("/playlist.html"))
                     })
                     which == returnItemIndex -> returnToMain()
                 }
@@ -2217,6 +2291,7 @@ class DeskActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        CountdownStore.removeListener(countdownListener)
         releaseWallpaperPlayer()
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)

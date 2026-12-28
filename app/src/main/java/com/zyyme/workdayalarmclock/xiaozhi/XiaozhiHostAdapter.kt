@@ -53,6 +53,12 @@ interface XiaozhiHost {
     fun openClock(): String
 
     /**
+     * 开始一个倒计时提醒，[minutes] 分钟后响铃，[text] 是到点时显示在屏幕上的提醒文字
+     * （空串则显示「时间到」）。会替换掉当前正在跑的倒计时。返回一句给模型看的结果。
+     */
+    fun startCountdown(minutes: Int, text: String): String
+
+    /**
      * 当前屏幕上能点的东西，一行一条 `序号|主文本|类型|副文本|中心点|动作`。
      * 辅助功能没开时返回一句原因。
      */

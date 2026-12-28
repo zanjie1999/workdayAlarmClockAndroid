@@ -839,6 +839,10 @@ object XiaozhiAssistant {
                 log("回到时钟")
                 host?.openClock() ?: "设备未就绪"
             },
+            startCountdown = { minutes, text ->
+                log("倒计时 $minutes 分钟" + if (text.isBlank()) "" else " 提醒：$text")
+                host?.startCountdown(minutes, text) ?: "设备未就绪"
+            },
             // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
             allowScreen = MeAccessibilityService.isRunning,
             screenDump = {

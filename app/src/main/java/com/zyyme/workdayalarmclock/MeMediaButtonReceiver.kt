@@ -73,6 +73,12 @@ class MeMediaButtonReceiver : BroadcastReceiver() {
                 }
                 Log.d("logView MediaButton", "ACTION_PREWAKE running=${MeService.me != null}")
             }
+            MeService.ACTION_COUNTDOWN_DONE -> {
+                // 8.0 以下没有 getForegroundService，倒计时到点走广播再拉服务
+                val ctx = context ?: return
+                startWakeService(ctx, MeService.ACTION_COUNTDOWN_DONE)
+                Log.d("logView MediaButton", "ACTION_COUNTDOWN_DONE running=${MeService.me != null}")
+            }
             else -> {
                 Log.d("logView MediaButton", "未知action $action")
             }

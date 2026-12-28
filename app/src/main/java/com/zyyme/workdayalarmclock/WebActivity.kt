@@ -28,14 +28,14 @@ class WebActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var titleView: TextView
     private lateinit var addressEdit: EditText
-    private var currentUrl = MeService.consoleHostUrl()
+    private var currentUrl = MeService.consoleLocalUrl()
     private var currentTitle: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() }
-            ?: MeService.consoleHostUrl()
+            ?: MeService.consoleLocalUrl()
         setContentView(R.layout.activity_web)
 
         webView = findViewById(R.id.web_view)

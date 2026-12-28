@@ -205,6 +205,11 @@ class MeService : Service() {
 
         fun consoleUrl(path: String): String = consoleHostUrl() + path
 
+        /** 本机回环地址 + Go 端口：内置浏览器、本机音频这类不用走局域网 IP 的地方用 */
+        fun consoleLocalUrl(): String = "http://127.0.0.1$consolePortSuffix"
+
+        fun consoleLocalUrl(path: String): String = consoleLocalUrl() + path
+
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
         const val ACTION_NEXT = "com.zyyme.workdayalarmclock.ACTION_NEXT"
         const val ACTION_PREVIOUS = "com.zyyme.workdayalarmclock.ACTION_PREVIOUS"
@@ -213,6 +218,9 @@ class MeService : Service() {
 
         /** 提前唤醒：拉起服务并短暂保持 CPU、Wi-Fi 可用，给网络重连留时间，不发 wake */
         const val ACTION_PREWAKE = "com.zyyme.workdayalarmclock.ACTION_PREWAKE"
+
+        /** 倒计时到点（CountdownStore 排的系统闹钟触发） */
+        const val ACTION_COUNTDOWN_DONE = "com.zyyme.workdayalarmclock.ACTION_COUNTDOWN_DONE"
 
         /** 预唤醒提前量 */
         private const val PRE_WAKE_LEAD_MS = 60_000L
@@ -513,6 +521,8 @@ class MeService : Service() {
     @SuppressLint("WrongConstant")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startAction = intent?.action
+        // 进程刚起来的话先把上次的倒计时状态读回来（到点闹钟可能马上要用）
+        CountdownStore.ensureLoaded(this)
         // 预唤醒和正式唤醒都先拿 CPU 锁与限时 Wi-Fi 锁：冷启动时服务实例还不存在，
         // 预唤醒要撑过等待 WiFi 重连的 60 秒
         if (startAction == ACTION_WAKE || startAction == ACTION_PREWAKE) {
@@ -538,6 +548,10 @@ class MeService : Service() {
                 // 保持前台给 Wi-Fi 重连留时间，不触发 timeJob；不启动任何 Activity。
                 updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
                 print2LogView("预唤醒：等待 WiFi 重连")
+            } else if (startAction == ACTION_COUNTDOWN_DONE) {
+                // 倒计时到点：不是 wake，不惊动 Go；getForegroundService 同样要求保持前台
+                updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
+                mainHandler.post { CountdownStore.onAlarmFired(this) }
             }
             return 0
         }
@@ -576,6 +590,11 @@ class MeService : Service() {
         syncWomicMicSetting()
         // 小智模块只需要上下文 + 宿主回调，放在"可能提前 return"之前接上
         XiaozhiAssistant.attach(this, buildXiaozhiHost())
+
+        // 服务是被倒计时闹钟拉起来的（进程之前被回收了）：初始化完再处理到点
+        if (startAction == ACTION_COUNTDOWN_DONE) {
+            mainHandler.post { CountdownStore.onAlarmFired(this) }
+        }
 
         // 如果不需要启动Go服务，这个服务将只有播放音频url的功能
         if (!MainActivity.startService) {
@@ -1061,6 +1080,16 @@ class MeService : Service() {
         override fun openApp(packageName: String): String = this@MeService.openApp(packageName)
 
         override fun openClock(): String = this@MeService.openClock()
+
+        override fun startCountdown(minutes: Int, text: String): String {
+            if (minutes <= 0) return "倒计时时长必须大于 0 分钟"
+            mainHandler.post { CountdownStore.startReminder(this@MeService, minutes, text) }
+            return if (text.isBlank()) {
+                "已开始 ${minutes} 分钟倒计时，到时间会响铃"
+            } else {
+                "已开始 ${minutes} 分钟倒计时，到时间会响铃并显示：$text"
+            }
+        }
 
         override fun screenDump(): String = accessibleUi()?.dumpClickableNodes()?.joinToString("\n")
             ?: ME_ACCESSIBILITY_OFF

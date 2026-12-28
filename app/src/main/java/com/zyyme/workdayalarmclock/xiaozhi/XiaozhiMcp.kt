@@ -10,6 +10,7 @@ import org.json.JSONObject
  * - `self.camera.take_photo` 拍照，只在「允许拍照」开关打开时才出现在 tools/list 里
  * - `self.app.list` / `self.app.launch` 列应用、按包名打开应用
  * - `self.app.clock` 回到时钟（用户说「回到桌面」时也用它）
+ * - `self.countdown.remind` 倒计时提醒（「X分钟后提醒我签到」），到点显示提醒文字并响铃
  *
  * 交互全部跑在小智的 WebSocket 上，报文是 `{"type":"mcp","payload":{jsonrpc,id,method|result}}`。
  * 这里只做 JSON 拼装和命令校验，不碰网络与线程（便于 JVM 单测）。
@@ -31,6 +32,7 @@ object XiaozhiMcp {
     const val TOOL_APP_LIST = "self.app.list"
     const val TOOL_APP_LAUNCH = "self.app.launch"
     const val TOOL_CLOCK = "self.app.clock"
+    const val TOOL_COUNTDOWN = "self.countdown.remind"
     const val TOOL_SCREEN_DUMP = "self.screen.dump"
     const val TOOL_SCREEN_TAP = "self.screen.tap"
     const val TOOL_SCREEN_INPUT = "self.screen.input"
@@ -108,6 +110,11 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
     private const val CLOCK_DESCRIPTION = """回到时钟界面。用户说「回到时钟」「回到桌面」「回主界面」「退出这个应用」时用它。
 按设置里的「使用大屏时钟」开关打开对应的时钟界面，不需要参数。"""
 
+    /** 倒计时提醒工具说明 */
+    private const val COUNTDOWN_DESCRIPTION = """开始一个倒计时提醒。用户说「X分钟后提醒我…」「倒计时X分钟」时用它。
+minutes 是倒计时时长，单位为分钟，正整数：3分钟填3，一个半小时填90。
+text 是到点后显示在时钟屏幕上的提醒文字，填用户要提醒的事，尽量简短（比如「签到」「该吃药了」）。会替换掉之前设置的倒计时；固定时刻的闹钟不要用它，用 self.player.command 的 alarmadd。"""
+
     /** 读屏幕工具说明 */
     private const val SCREEN_DUMP_DESCRIPTION = """读出当前屏幕上能操作的东西，一行一条，格式 序号|主文本|类型|副文本|中心点|动作，例如：
 12|播放暂停|button||861,2122|click
@@ -158,6 +165,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
      * @param listApps 列出可启动的应用，返回 `应用名|包名` 一行一个
      * @param openApp 按包名打开应用，返回一句给模型看的结果
      * @param openClock 回到时钟界面，返回一句给模型看的结果
+     * @param startCountdown (分钟, 提醒文字) → 开始倒计时提醒，返回一句给模型看的结果
      * @param allowScreen 辅助功能是否在跑；没跑时屏幕类工具不出现，也不该被调用
      * @param screenDump 当前屏幕清单，一行一条
      * @param screenTap 点清单里的第几条
@@ -176,6 +184,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         listApps: () -> String,
         openApp: (String) -> String,
         openClock: () -> String,
+        startCountdown: (Int, String) -> String,
         allowScreen: Boolean,
         screenDump: () -> String,
         screenTap: (Int) -> String,
@@ -212,7 +221,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
                     id, sessionId,
                     callResult(
                         params, modern, runCommand, deviceStatus, capturePhoto,
-                        listApps, openApp, openClock,
+                        listApps, openApp, openClock, startCountdown,
                         screenDump, screenTap, screenInput, screenScroll, screenSlide, screenKey
                     ),
                     modern, serverVersion
@@ -318,7 +327,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         }
         val tools = JSONArray().put(playerTool()).put(statusTool())
         if (allowPhoto) tools.put(photoTool())
-        tools.put(appListTool()).put(appLaunchTool()).put(clockTool())
+        tools.put(appListTool()).put(appLaunchTool()).put(clockTool()).put(countdownTool())
         if (allowScreen) {
             tools.put(screenDumpTool()).put(screenTapTool()).put(screenInputTool())
                 .put(screenScrollTool()).put(screenSlideTool()).put(screenKeyTool())
@@ -395,6 +404,25 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         .put("inputSchema", JSONObject()
             .put("type", "object")
             .put("properties", JSONObject()))
+
+    private fun countdownTool(): JSONObject {
+        val minutesProperty = JSONObject()
+            .put("type", "integer")
+            .put("minimum", 1)
+            .put("description", "倒计时时长（分钟，正整数），例如 3、30")
+        val textProperty = JSONObject()
+            .put("type", "string")
+            .put("description", "到点后显示的提醒文字，例如「提醒我签到」；不传则显示「时间到」")
+        return JSONObject()
+            .put("name", TOOL_COUNTDOWN)
+            .put("description", COUNTDOWN_DESCRIPTION)
+            .put("inputSchema", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("minutes", minutesProperty)
+                    .put("text", textProperty))
+                .put("required", JSONArray().put("minutes")))
+    }
 
     private fun screenDumpTool(): JSONObject = JSONObject()
         .put("name", TOOL_SCREEN_DUMP)
@@ -494,6 +522,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         listApps: () -> String,
         openApp: (String) -> String,
         openClock: () -> String,
+        startCountdown: (Int, String) -> String,
         screenDump: () -> String,
         screenTap: (Int) -> String,
         screenInput: (Int, String) -> String,
@@ -534,6 +563,18 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
             }
 
             TOOL_CLOCK -> textResult(openClock(), isError = false)
+
+            TOOL_COUNTDOWN -> {
+                val arguments = params?.optJSONObject("arguments")
+                val rawMinutes = arguments?.opt("minutes")
+                if (rawMinutes !is Number) return errorResult("minutes 必须是正整数（分钟）")
+                val number = rawMinutes.toDouble()
+                if (number < 1 || number > 100000 || number != number.toInt().toDouble()) {
+                    return errorResult("minutes 必须是大于 0 的整数（分钟）")
+                }
+                val text = arguments?.optString("text").orEmpty().trim()
+                textResult(startCountdown(number.toInt(), text), isError = false)
+            }
 
             TOOL_SCREEN_DUMP -> textResult(screenDump(), isError = false)
 

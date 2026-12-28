@@ -202,6 +202,24 @@ class ClockActivity : AppCompatActivity() {
     /** 时间层和播放器共用这一个计时器，超时一起收 */
     private val overlayAutoHideRunnable = Runnable { hideTransientUi() }
 
+    // 倒计时浮窗（和播放器浮窗同级，点外面收起，不自动隐藏）
+    private lateinit var countdownOverlay: FrameLayout
+    private lateinit var countdownCard: FrameLayout
+    private lateinit var countdownPanelRoot: View
+    private lateinit var countdownPanel: CountdownPanel
+    private var countdownOpen = false
+    /** 圆屏用的圆形遮罩，颜色和 bg_player_panel 一致 */
+    private val countdownMask by lazy { CircleMaskDrawable(0x99000000.toInt()) }
+    private val countdownListener = object : CountdownStore.Listener {
+        override fun onCountdownChanged() {
+            if (countdownOpen) countdownPanel.render()
+            // 到点时浮窗没开就弹出来（开着的由上面的 render 变成"时间到"）
+            if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
+                showCountdownOverlay()
+            }
+        }
+    }
+
     // 吧唧模式
     private var badgeMode = false
     private var badgeState = BADGE_STATE_CLOCK
@@ -491,6 +509,7 @@ class ClockActivity : AppCompatActivity() {
 
         // 播放器遮罩、上滑抽屉、整屏手势
         setupPlayerOverlay()
+        setupCountdownOverlay()
         setupClockDrawer()
         setupClockGestures()
         // 亮/暗色按存下来的设置自己上色，跟主题的夜间模式解耦
@@ -663,10 +682,19 @@ class ClockActivity : AppCompatActivity() {
         startVideoWallpaper()
         startWallpaperAnimation()
         FramebufferFrameRenderer.requestLatestFrame()
+        CountdownStore.ensureLoaded(this)
+        CountdownStore.addListener(countdownListener)
+        if (countdownOpen) countdownPanel.attach()
+        // 到点那会儿不在这个界面：回来时把"时间到"补出来
+        if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
+            showCountdownOverlay()
+        }
     }
 
     override fun onStop() {
         isActivityStarted = false
+        CountdownStore.removeListener(countdownListener)
+        if (::countdownPanel.isInitialized) countdownPanel.detach()
         PlayQueueStore.setActive(false)
         stopWallpaperAnimation()
         releaseWallpaperPlayer()
@@ -701,6 +729,10 @@ class ClockActivity : AppCompatActivity() {
         // 抽屉、播放器遮罩开着的时候，返回先收起来
         if (drawerOpen) {
             closeClockDrawer()
+            return
+        }
+        if (countdownOpen) {
+            hideCountdownOverlay()
             return
         }
         if (::playerOverlay.isInitialized && playerOverlay.visibility == View.VISIBLE) {
@@ -806,6 +838,7 @@ class ClockActivity : AppCompatActivity() {
         contentHeight = rootLayout.height
         applyPlayerPanelLayout()
         applyDrawerLayout()
+        applyCountdownLayout()
         // 吧唧模式在"只剩壁纸"那一档时不显示时间层
         setBadgeClockVisible(!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
     }
@@ -1091,6 +1124,7 @@ class ClockActivity : AppCompatActivity() {
     private val drawerRows: List<View>
         get() = listOf(
             findViewById(R.id.row_return),
+            findViewById(R.id.row_countdown),
             findViewById(R.id.row_applist),
             findViewById(R.id.row_rotation),
             findViewById(R.id.row_dark),
@@ -1179,6 +1213,7 @@ class ClockActivity : AppCompatActivity() {
     private fun showPlayerOverlay() {
         if (!::playerOverlay.isInitialized) return
         closeClockDrawer()
+        hideCountdownOverlay()
         updatePlayerOverlay()
         // 每次打开都从播放控件开始显示（上次可能滑到了列表）
         if (::playerCardScroll.isInitialized) playerCardScroll.scrollTo(0, 0)
@@ -1284,6 +1319,134 @@ class ClockActivity : AppCompatActivity() {
         playButton.isSelected = service?.shouldShowPauseIcon() == true
     }
 
+    // ---------------- 倒计时浮窗 ----------------
+
+    private fun setupCountdownOverlay() {
+        countdownOverlay = findViewById(R.id.countdown_overlay)
+        countdownCard = findViewById(R.id.countdown_card)
+        countdownPanelRoot = findViewById(R.id.clock_countdown_panel)
+        countdownPanel = CountdownPanel(this, countdownPanelRoot) { hideCountdownOverlay() }
+        countdownCard.setOnClickListener { }
+        countdownOverlay.setOnClickListener { hideCountdownOverlay() }
+        findViewById<View>(R.id.countdown_scrim).setOnClickListener { hideCountdownOverlay() }
+    }
+
+    private fun showCountdownOverlay() {
+        if (!::countdownOverlay.isInitialized) return
+        closeClockDrawer()
+        hidePlayerOverlay()
+        applyCountdownLayout()
+        countdownOpen = true
+        countdownPanel.attach()
+        countdownOverlay.animate().cancel()
+        if (countdownOverlay.visibility != View.VISIBLE) {
+            countdownOverlay.visibility = View.VISIBLE
+            countdownOverlay.alpha = 0f
+        }
+        countdownOverlay.animate().alpha(1f).setDuration(160).start()
+    }
+
+    /** 收起只是隐藏，倒计时状态不动、继续跑 */
+    private fun hideCountdownOverlay() {
+        if (!::countdownOverlay.isInitialized || !countdownOpen) return
+        countdownOpen = false
+        countdownPanel.detach()
+        countdownOverlay.animate().cancel()
+        countdownOverlay.animate().alpha(0f).setDuration(160).withEndAction {
+            if (!isFinishing && !countdownOpen &&
+                countdownOverlay.visibility == View.VISIBLE && countdownOverlay.alpha == 0f
+            ) {
+                countdownOverlay.visibility = View.GONE
+            }
+        }.start()
+    }
+
+    /**
+     * 倒计时浮窗的尺寸：手表级小屏铺满；圆屏和播放器卡片一样裁成圆形暗底；
+     * 其余居中一张方形卡片。
+     */
+    private fun applyCountdownLayout() {
+        if (!::countdownOverlay.isInitialized || !::countdownCard.isInitialized ||
+            !::countdownPanelRoot.isInitialized || contentWidth <= 0 || contentHeight <= 0
+        ) return
+        val density = resources.displayMetrics.density
+        val shortSidePx = minOf(contentWidth, contentHeight)
+        val shortSideDp = shortSidePx / density
+        val tinyScreen = shortSideDp < PLAYER_PANEL_TINY_DP
+        val roundDiameter = if (isRoundScreen) {
+            (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt().coerceAtLeast(0)
+        } else 0
+        var cardWidth: Int
+        var cardHeight: Int
+        var cardGravity = Gravity.CENTER
+        var cardTopMargin = 0
+        if (tinyScreen) {
+            cardWidth = contentWidth
+            cardHeight = contentHeight
+        } else if (isRoundScreen) {
+            // 圆屏：卡片做成和圆遮罩一样大的正方形并裁成圆形，圆心对齐 (W/2, W/2)；
+            // 圆切屏底部被切掉，卡片高度不能超过屏幕底边
+            val top = ((contentWidth - roundDiameter) / 2f).toInt()
+            val maxHeight = (contentHeight - top).coerceAtLeast(0)
+            cardWidth = roundDiameter
+            cardHeight = minOf(roundDiameter, maxHeight)
+            cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            cardTopMargin = top
+        } else {
+            val sideDp = minOf(shortSideDp * 0.62f, 360f)
+            val side = (sideDp * density).toInt().coerceAtMost(shortSidePx)
+            cardWidth = side
+            cardHeight = minOf(side, contentHeight)
+        }
+        val cardLp = countdownCard.layoutParams as? FrameLayout.LayoutParams
+        if (cardLp != null) {
+            if (cardLp.width != cardWidth || cardLp.height != cardHeight ||
+                cardLp.gravity != cardGravity || cardLp.topMargin != cardTopMargin
+            ) {
+                cardLp.width = cardWidth
+                cardLp.height = cardHeight
+                cardLp.gravity = cardGravity
+                cardLp.topMargin = cardTopMargin
+                countdownCard.layoutParams = cardLp
+            }
+        }
+        // 圆屏把圆遮罩挂在整屏的遮罩层上，卡片本身透明；非圆屏用整张圆角矩形卡片背景
+        if (isRoundScreen) {
+            val maskDiameter = if (tinyScreen) contentWidth.toFloat() else (contentWidth * PLAYER_PANEL_SIDE_RATIO)
+            countdownMask.setCircle(maskDiameter, contentWidth / 2f)
+            ViewCompat.setBackground(countdownOverlay, countdownMask)
+            ViewCompat.setBackground(countdownCard, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                if (!tinyScreen) {
+                    countdownCard.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setOval(0, 0, view.width, view.width)
+                        }
+                    }
+                    countdownCard.clipToOutline = true
+                } else {
+                    countdownCard.clipToOutline = false
+                }
+            }
+        } else {
+            ViewCompat.setBackground(countdownOverlay, null)
+            countdownCard.setBackgroundResource(R.drawable.bg_player_panel)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                countdownCard.clipToOutline = false
+            }
+        }
+        // 圆屏四个角在屏幕外，上下多留一点，别让内容被圆边切掉
+        val horizontalPadding = (cardWidth * if (isRoundScreen) 0.07f else 0.08f).toInt()
+        val verticalPadding = (cardHeight * if (isRoundScreen) 0.10f else 0.06f).toInt()
+        if (countdownPanelRoot.paddingLeft != horizontalPadding ||
+            countdownPanelRoot.paddingTop != verticalPadding
+        ) {
+            countdownPanelRoot.setPadding(
+                horizontalPadding, verticalPadding, horizontalPadding, verticalPadding
+            )
+        }
+    }
+
     // ---------------- 上滑抽屉 ----------------
 
     private fun setupClockDrawer() {
@@ -1299,6 +1462,10 @@ class ClockActivity : AppCompatActivity() {
             startActivity(Intent(this, AppListActivity::class.java).apply {
                 putExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE, returnPackage)
             })
+        }
+        findViewById<View>(R.id.row_countdown).setOnClickListener {
+            closeClockDrawer()
+            showCountdownOverlay()
         }
         findViewById<View>(R.id.row_rotation).setOnClickListener { rotateScreen() }
         findViewById<View>(R.id.row_dark).setOnClickListener { toggleDarkMode() }
@@ -1320,6 +1487,7 @@ class ClockActivity : AppCompatActivity() {
         if (!::menuDrawer.isInitialized || drawerOpen) return
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         hidePlayerOverlay()
+        hideCountdownOverlay()
         if (badgeMode) {
             // 抽屉开在壁纸上，关掉之后回到只显示壁纸
             badgeState = BADGE_STATE_WALLPAPER
@@ -2367,6 +2535,8 @@ class ClockActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        CountdownStore.removeListener(countdownListener)
+        if (::countdownPanel.isInitialized) countdownPanel.detach()
         if (::queueAdapter.isInitialized) PlayQueueStore.removeListener(queueListener)
         PlayQueueStore.setActive(false)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)

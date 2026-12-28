@@ -561,4 +561,41 @@
         </FrameLayout>
     </FrameLayout>
 
+    <!-- 倒计时浮窗：菜单打开，点卡片外面就收起，不自动隐藏 -->
+    <FrameLayout
+        android:id="@+id/desk_countdown_overlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <View
+            android:id="@+id/desk_countdown_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#59000000"
+            android:clickable="true" />
+
+        <FrameLayout
+            android:id="@+id/desk_countdown_card"
+            android:layout_width="380dp"
+            android:layout_height="360dp"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_player_panel"
+            android:clickable="true"
+            android:focusable="true">
+
+            <include
+                android:id="@+id/desk_countdown_panel"
+                layout="@layout/view_countdown_panel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
+    </FrameLayout>
+
 </androidx.constraintlayout.widget.ConstraintLayout>
