@@ -37,7 +37,7 @@ object MeUpdater {
      * 低于它的插件一律按「没装」处理，逼用户更新——老插件缺新接口、缺模型，
      * 放过它只会在运行时炸出更难查的问题（AbstractMethodError / 模型找不到）。
      */
-    const val PLUGIN_MIN_VERSION_CODE = 4
+    const val PLUGIN_MIN_VERSION_CODE = 5
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
         "https://api.github.com/repos/$REPO/releases/tags/$PLUGIN_RELEASE_TAG"
@@ -84,6 +84,11 @@ object MeUpdater {
     var hasUpdate = false
         private set
 
+    // 启动语音唤醒时发现唤醒插件版本过旧，用来决定菜单里「立即更新」是否显示
+    @Volatile
+    var pluginOutdated = false
+        private set
+
     // 等用户授权「安装未知应用」的安装包，授权返回后自动继续装
     @Volatile
     private var pendingApk: File? = null
@@ -101,6 +106,16 @@ object MeUpdater {
      */
     fun onHasUpdate() {
         hasUpdate = true
+    }
+
+    /** 语音唤醒启动时发现插件已装但版本低于最低要求 */
+    fun onPluginOutdated() {
+        pluginOutdated = true
+    }
+
+    /** 插件版本已满足要求（例如更新完成后再次启动唤醒），收起插件更新提示 */
+    fun clearPluginOutdated() {
+        pluginOutdated = false
     }
 
     /**
@@ -232,15 +247,7 @@ object MeUpdater {
         val appContext = context.applicationContext
         Thread {
             try {
-                val info = fetchPluginRelease()
-                if (info == null) {
-                    log("没找到插件 release（tag=$PLUGIN_RELEASE_TAG），请检查仓库 Releases")
-                    return@Thread
-                }
-                log("插件包 ${info.apkName}")
-                val apk = download(appContext, info) ?: return@Thread
-                log("插件下载完成 ${apk.absolutePath}")
-                install(appContext, apk, forPlugin = true)
+                doInstallPlugin(appContext)
             } catch (e: Exception) {
                 log("插件下载出错：$e")
                 e.printStackTrace()
@@ -248,6 +255,18 @@ object MeUpdater {
                 updating = false
             }
         }.start()
+    }
+
+    private fun doInstallPlugin(context: Context) {
+        val info = fetchPluginRelease()
+        if (info == null) {
+            log("没找到插件 release（tag=$PLUGIN_RELEASE_TAG），请检查仓库 Releases")
+            return
+        }
+        log("插件包 ${info.apkName}")
+        val apk = download(context, info) ?: return
+        log("插件下载完成 ${apk.absolutePath}")
+        install(context, apk, forPlugin = true)
     }
 
     /**
@@ -299,9 +318,27 @@ object MeUpdater {
     fun isPluginInstalled(context: Context): Boolean =
         pluginVersionCode(context) >= PLUGIN_MIN_VERSION_CODE
 
+    /** 插件装了，但版本低于 [PLUGIN_MIN_VERSION_CODE] */
+    fun isPluginOutdated(context: Context): Boolean {
+        val code = pluginVersionCode(context)
+        return code >= 0 && code < PLUGIN_MIN_VERSION_CODE
+    }
+
     private fun doUpdate(context: Context, silent: Boolean = false) {
         val currentVersion = versionName(context)
-        val info = resolveReleaseInfo(currentVersion) ?: return
+        val info = resolveReleaseInfo(currentVersion)
+        if (info == null) {
+            // 主包已是最新版本，但语音唤醒插件还是旧的：这次「立即更新」改为更新插件
+            if (!silent && pluginOutdated) {
+                if (isPluginOutdated(context)) {
+                    log("主程序已是最新版本，开始更新语音唤醒插件")
+                    doInstallPlugin(context)
+                } else {
+                    clearPluginOutdated()
+                }
+            }
+            return
+        }
         val apk = download(context, info) ?: return
         log("下载完成 ${apk.absolutePath}")
         if (silent) {

@@ -111,8 +111,8 @@ camera 是摄像头编号，默认 0；0 通常是后置，1 通常是前置，�
 按设置里的「使用大屏时钟」开关打开对应的时钟界面，不需要参数。"""
 
     /** 倒计时提醒工具说明 */
-    private const val COUNTDOWN_DESCRIPTION = """开始一个倒计时提醒。用户说「X分钟后提醒我…」「倒计时X分钟」时用它。
-minutes 是倒计时时长，单位为分钟，正整数：3分钟填3，一个半小时填90。
+    private const val COUNTDOWN_DESCRIPTION = """开始或取消倒计时提醒。用户说「X分钟后提醒我…」「倒计时X分钟」时用它；用户要取消当前倒计时时把 minutes 填 0。
+minutes 是倒计时时长，单位为分钟，非负数，支持小数：半分钟填0.5，3分钟填3，一个半小时填90，0 表示取消当前倒计时并关闭倒计时弹窗。
 text 是到点后显示在时钟屏幕上的提醒文字，填用户要提醒的事，尽量简短（比如「签到」「该吃药了」）。会替换掉之前设置的倒计时；固定时刻的闹钟不要用它，用 self.player.command 的 alarmadd。"""
 
     /** 读屏幕工具说明 */
@@ -184,7 +184,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         listApps: () -> String,
         openApp: (String) -> String,
         openClock: () -> String,
-        startCountdown: (Int, String) -> String,
+        startCountdown: (Float, String) -> String,
         allowScreen: Boolean,
         screenDump: () -> String,
         screenTap: (Int) -> String,
@@ -407,9 +407,9 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
 
     private fun countdownTool(): JSONObject {
         val minutesProperty = JSONObject()
-            .put("type", "integer")
-            .put("minimum", 1)
-            .put("description", "倒计时时长（分钟，正整数），例如 3、30")
+            .put("type", "number")
+            .put("minimum", 0)
+            .put("description", "倒计时时长（分钟，非负数，可带小数）；0 表示取消当前倒计时，例如 0.5、3、30")
         val textProperty = JSONObject()
             .put("type", "string")
             .put("description", "到点后显示的提醒文字，例如「提醒我签到」；不传则显示「时间到」")
@@ -522,7 +522,7 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
         listApps: () -> String,
         openApp: (String) -> String,
         openClock: () -> String,
-        startCountdown: (Int, String) -> String,
+        startCountdown: (Float, String) -> String,
         screenDump: () -> String,
         screenTap: (Int) -> String,
         screenInput: (Int, String) -> String,
@@ -567,13 +567,13 @@ back 返回、home 回桌面、recents 打开多任务、enter 发送回车/搜�
             TOOL_COUNTDOWN -> {
                 val arguments = params?.optJSONObject("arguments")
                 val rawMinutes = arguments?.opt("minutes")
-                if (rawMinutes !is Number) return errorResult("minutes 必须是正整数（分钟）")
+                if (rawMinutes !is Number) return errorResult("minutes 必须是非负数（分钟，可带小数）")
                 val number = rawMinutes.toDouble()
-                if (number < 1 || number > 100000 || number != number.toInt().toDouble()) {
-                    return errorResult("minutes 必须是大于 0 的整数（分钟）")
+                if (number < 0.0 || number > 100000.0 || !number.isFinite()) {
+                    return errorResult("minutes 必须是不小于 0 的数字（分钟，可带小数）；0 表示取消倒计时")
                 }
                 val text = arguments?.optString("text").orEmpty().trim()
-                textResult(startCountdown(number.toInt(), text), isError = false)
+                textResult(startCountdown(number.toFloat(), text), isError = false)
             }
 
             TOOL_SCREEN_DUMP -> textResult(screenDump(), isError = false)

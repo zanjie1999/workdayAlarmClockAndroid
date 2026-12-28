@@ -10,13 +10,8 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
 import android.graphics.ImageDecoder
-import android.graphics.Paint
-import android.graphics.Outline
-import android.graphics.PixelFormat
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -43,7 +38,6 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -57,7 +51,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.TextViewCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -100,15 +93,6 @@ class ClockActivity : AppCompatActivity() {
         private const val BADGE_STATE_WALLPAPER = 0
         private const val BADGE_STATE_CLOCK = 1
         private const val BADGE_STATE_PLAYER = 2
-
-        /** 播放浮窗的理想方形边长（dp），短边放不下这个尺寸时交给小屏分支处理 */
-        private const val PLAYER_PANEL_IDEAL_DP = 340f
-        /** 播放浮窗边长相对屏幕短边的最大占比 */
-        private const val PLAYER_PANEL_SIDE_RATIO = 0.88f
-        /** 短边小于这个 dp 才算"小屏"（手表级），只有这种屏才可能铺满 */
-        private const val PLAYER_PANEL_TINY_DP = 240f
-        /** 长边/短边 不超过这个比例（4:3）才算"比例够正"，够正的小屏才铺满 */
-        private const val PLAYER_PANEL_FULLSCREEN_MAX_ASPECT = 4f / 3f
 
         /** 确认键长按打开抽屉的判定时长，和在 desk 上打开菜单一致 */
         private const val CONFIRM_LONG_PRESS_DELAY_MS = 900L
@@ -197,8 +181,9 @@ class ClockActivity : AppCompatActivity() {
         override fun onQueueChanged() = refreshQueueUi()
     }
     /** 圆屏用的圆形遮罩，颜色和 bg_player_panel 一致 */
-    private val roundPanelMask by lazy { CircleMaskDrawable(0x99000000.toInt()) }
+    private val roundPanelMask by lazy { OverlayPanelSpec.CircleMaskDrawable() }
     private var roundPanelMaskApplied = false
+    private var panelFullScreenApplied = false
     /** 时间层和播放器共用这一个计时器，超时一起收 */
     private val overlayAutoHideRunnable = Runnable { hideTransientUi() }
 
@@ -209,10 +194,17 @@ class ClockActivity : AppCompatActivity() {
     private lateinit var countdownPanel: CountdownPanel
     private var countdownOpen = false
     /** 圆屏用的圆形遮罩，颜色和 bg_player_panel 一致 */
-    private val countdownMask by lazy { CircleMaskDrawable(0x99000000.toInt()) }
+    private val countdownMask by lazy { OverlayPanelSpec.CircleMaskDrawable() }
     private val countdownListener = object : CountdownStore.Listener {
         override fun onCountdownChanged() {
             if (countdownOpen) countdownPanel.render()
+            when (CountdownStore.consumeOverlayAction()) {
+                CountdownStore.OVERLAY_SHOW ->
+                    if (CountdownStore.state == CountdownStore.STATE_RUNNING && !countdownOpen) {
+                        showCountdownOverlay()
+                    }
+                CountdownStore.OVERLAY_HIDE -> hideCountdownOverlay()
+            }
             // 到点时浮窗没开就弹出来（开着的由上面的 render 变成"时间到"）
             if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
                 showCountdownOverlay()
@@ -581,7 +573,8 @@ class ClockActivity : AppCompatActivity() {
             if (MeSettings.zyymetip(this,"clock")) {
                 listOf(
                     "点击屏幕 显示播放控件",
-                    "长按 任意位置熄屏",
+                    "双击屏幕 唤醒小智AI",
+                    "长按屏幕 熄屏",
                     "向上滑动 播放控件 查看播放列表",
                     "在时钟处 上划显示菜单",
                     "在屏幕两侧边缘 上下滑动 调节亮度和音量",
@@ -685,6 +678,12 @@ class ClockActivity : AppCompatActivity() {
         CountdownStore.ensureLoaded(this)
         CountdownStore.addListener(countdownListener)
         if (countdownOpen) countdownPanel.attach()
+        // 小智刚设了倒计时但当时不在这个界面：回来时把浮窗补出来
+        if (CountdownStore.consumeOverlayAction() == CountdownStore.OVERLAY_SHOW &&
+            CountdownStore.state == CountdownStore.STATE_RUNNING && !countdownOpen
+        ) {
+            showCountdownOverlay()
+        }
         // 到点那会儿不在这个界面：回来时把"时间到"补出来
         if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
             showCountdownOverlay()
@@ -854,38 +853,11 @@ class ClockActivity : AppCompatActivity() {
             contentWidth <= 0 || contentHeight <= 0
         ) return
         val density = resources.displayMetrics.density
-        val shortSidePx = minOf(contentWidth, contentHeight)
-        val longSidePx = maxOf(contentWidth, contentHeight)
-        val shortSideDp = shortSidePx / density
-        val longByShort = longSidePx.toFloat() / shortSidePx
-        val tinyScreen = shortSideDp < PLAYER_PANEL_TINY_DP
-        // 圆屏的圆遮罩/卡片直径 = 当前宽度 × 0.88，圆心固定在 (W/2, W/2)；
-        // 圆切屏在系统里是 W×H（H<W）的长方形，只是底部被切掉，圆本身不变，
-        // 卡片高度要减掉底部被切掉的高度，不能按整圆高度算。
-        val roundDiameter = if (isRoundScreen) {
-            (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt().coerceAtLeast(0)
-        } else 0
-        var panelWidth: Int
-        var panelHeight: Int
-        if (tinyScreen && longByShort <= PLAYER_PANEL_FULLSCREEN_MAX_ASPECT) {
-            // 又小又接近正方：再留边距没意义，直接铺满
-            panelWidth = contentWidth
-            panelHeight = contentHeight
-        } else if (tinyScreen) {
-            // 小屏但比例很偏（长条屏）：方形边长吃满短边，铺满会被拉得很抽象
-            panelWidth = shortSidePx
-            panelHeight = shortSidePx
-        } else {
-            // 大屏走旧公式：边长取"短边占比"和理想边长的较小值
-            val sideDp = minOf(shortSideDp * PLAYER_PANEL_SIDE_RATIO, PLAYER_PANEL_IDEAL_DP)
-            panelWidth = (sideDp * density).toInt().coerceAtMost(shortSidePx)
-            panelHeight = panelWidth
-        }
-        if (isRoundScreen && !tinyScreen) {
-            // 圆切屏的直径可能比短边占比还小，播放控件不能比卡片还大
-            panelWidth = panelWidth.coerceAtMost(roundDiameter)
-            panelHeight = panelHeight.coerceAtMost(roundDiameter)
-        }
+        val metrics = OverlayPanelSpec.measure(contentWidth, contentHeight, density, isRoundScreen)
+        val tinyScreen = metrics.tinyScreen
+        val roundDiameter = metrics.roundDiameter
+        val panelWidth = metrics.panelWidth
+        val panelHeight = metrics.panelHeight
         // 一整张卡片：播放控件和待播放列表共用背景
         // 横屏且宽度够放两个现有方形控件 → 左右并排；其余（竖屏/小屏/圆屏/宽度不够）→ 上下
         val dividerPx = maxOf(1, (1 * density).toInt())
@@ -929,9 +901,9 @@ class ClockActivity : AppCompatActivity() {
                     cardTopMargin = top
                 }
             } else if (tinyScreen) {
-                // 小屏全屏逻辑优先：保持原来的占满可用高度
+                // 小屏全屏逻辑优先：比例够正的铺满整屏（无圆角遮罩），长条屏按可用高度
                 cardWidth = panelWidth
-                cardHeight = minOf(availableHeight, panelHeight * 2)
+                cardHeight = if (metrics.fullScreen) contentHeight else minOf(availableHeight, panelHeight * 2)
                 cardGravity = Gravity.CENTER
                 cardTopMargin = 0
             } else if (contentWidth == contentHeight) {
@@ -1020,42 +992,20 @@ class ClockActivity : AppCompatActivity() {
         }
         queueList.isNestedScrollingEnabled = !scrollStacked
         // 圆屏把圆遮罩挂在整屏的遮罩层上，卡片本身透明；非圆屏用整张圆角矩形卡片背景
-        // 小屏全屏时遮罩也铺满整屏（直径 = W），非全屏才是 0.88W 的圆
         if (isRoundScreen) {
-            val maskDiameter = if (tinyScreen) contentWidth.toFloat() else (contentWidth * PLAYER_PANEL_SIDE_RATIO)
-            roundPanelMask.setCircle(maskDiameter, contentWidth / 2f)
+            roundPanelMask.setCircle(OverlayPanelSpec.maskDiameter(metrics, contentWidth), contentWidth / 2f)
         }
-        if (isRoundScreen != roundPanelMaskApplied) {
-            if (isRoundScreen) {
-                ViewCompat.setBackground(playerOverlay, roundPanelMask)
-                ViewCompat.setBackground(playerCard, null)
-                // 非全屏圆屏：内容和圆遮罩对齐，裁成圆，列表滚动时不会超出圆外
-                // 小屏全屏时不需要额外裁剪，超出屏幕范围的部分本来就看不到，保持原样
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    if (!tinyScreen) {
-                        playerCard.outlineProvider = object : ViewOutlineProvider() {
-                            override fun getOutline(view: View, outline: Outline) {
-                                // 圆切屏时卡片高度比宽度小，圆的直径仍按宽度算，底部由卡片边界裁掉
-                                outline.setOval(0, 0, view.width, view.width)
-                            }
-                        }
-                        playerCard.clipToOutline = true
-                    } else {
-                        playerCard.clipToOutline = false
-                    }
-                }
-            } else {
-                ViewCompat.setBackground(playerOverlay, null)
-                playerCard.setBackgroundResource(R.drawable.bg_player_panel)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    playerCard.clipToOutline = false
-                }
-            }
+        if (isRoundScreen != roundPanelMaskApplied || metrics.fullScreen != panelFullScreenApplied) {
+            OverlayPanelSpec.applyBackground(
+                playerOverlay, playerCard, roundPanelMask, contentWidth, isRoundScreen, tinyScreen,
+                metrics.fullScreen
+            )
             roundPanelMaskApplied = isRoundScreen
+            panelFullScreenApplied = metrics.fullScreen
         }
         // 圆屏四个角在屏幕外，上下多留一点，别让歌名和音量键被切掉
-        val horizontalPadding = (panelWidth * if (isRoundScreen) 0.06f else 0.07f).toInt()
-        val verticalPadding = (panelHeight * if (isRoundScreen) 0.10f else 0.03f).toInt()
+        val horizontalPadding = OverlayPanelSpec.horizontalPadding(metrics, isRoundScreen)
+        val verticalPadding = OverlayPanelSpec.verticalPadding(metrics, isRoundScreen)
         if (playerPanel.paddingLeft != horizontalPadding || playerPanel.paddingTop != verticalPadding) {
             playerPanel.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
         }
@@ -1361,83 +1311,32 @@ class ClockActivity : AppCompatActivity() {
         }.start()
     }
 
-    /**
-     * 倒计时浮窗的尺寸：手表级小屏铺满；圆屏和播放器卡片一样裁成圆形暗底；
-     * 其余居中一张方形卡片。
-     */
+    /** 倒计时浮窗按通用浮窗标准绘制，和播放控件一套尺寸、遮罩与边距 */
     private fun applyCountdownLayout() {
         if (!::countdownOverlay.isInitialized || !::countdownCard.isInitialized ||
             !::countdownPanelRoot.isInitialized || contentWidth <= 0 || contentHeight <= 0
         ) return
         val density = resources.displayMetrics.density
-        val shortSidePx = minOf(contentWidth, contentHeight)
-        val shortSideDp = shortSidePx / density
-        val tinyScreen = shortSideDp < PLAYER_PANEL_TINY_DP
-        val roundDiameter = if (isRoundScreen) {
-            (contentWidth * PLAYER_PANEL_SIDE_RATIO).toInt().coerceAtLeast(0)
-        } else 0
-        var cardWidth: Int
-        var cardHeight: Int
-        var cardGravity = Gravity.CENTER
-        var cardTopMargin = 0
-        if (tinyScreen) {
-            cardWidth = contentWidth
-            cardHeight = contentHeight
-        } else if (isRoundScreen) {
-            // 圆屏：卡片做成和圆遮罩一样大的正方形并裁成圆形，圆心对齐 (W/2, W/2)；
-            // 圆切屏底部被切掉，卡片高度不能超过屏幕底边
-            val top = ((contentWidth - roundDiameter) / 2f).toInt()
-            val maxHeight = (contentHeight - top).coerceAtLeast(0)
-            cardWidth = roundDiameter
-            cardHeight = minOf(roundDiameter, maxHeight)
-            cardGravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            cardTopMargin = top
-        } else {
-            val sideDp = minOf(shortSideDp * 0.62f, 360f)
-            val side = (sideDp * density).toInt().coerceAtMost(shortSidePx)
-            cardWidth = side
-            cardHeight = minOf(side, contentHeight)
-        }
+        val metrics = OverlayPanelSpec.measure(contentWidth, contentHeight, density, isRoundScreen)
+        val place = OverlayPanelSpec.placeCard(metrics, contentWidth, contentHeight, isRoundScreen)
         val cardLp = countdownCard.layoutParams as? FrameLayout.LayoutParams
         if (cardLp != null) {
-            if (cardLp.width != cardWidth || cardLp.height != cardHeight ||
-                cardLp.gravity != cardGravity || cardLp.topMargin != cardTopMargin
+            if (cardLp.width != place.width || cardLp.height != place.height ||
+                cardLp.gravity != place.gravity || cardLp.topMargin != place.topMargin
             ) {
-                cardLp.width = cardWidth
-                cardLp.height = cardHeight
-                cardLp.gravity = cardGravity
-                cardLp.topMargin = cardTopMargin
+                cardLp.width = place.width
+                cardLp.height = place.height
+                cardLp.gravity = place.gravity
+                cardLp.topMargin = place.topMargin
                 countdownCard.layoutParams = cardLp
             }
         }
-        // 圆屏把圆遮罩挂在整屏的遮罩层上，卡片本身透明；非圆屏用整张圆角矩形卡片背景
-        if (isRoundScreen) {
-            val maskDiameter = if (tinyScreen) contentWidth.toFloat() else (contentWidth * PLAYER_PANEL_SIDE_RATIO)
-            countdownMask.setCircle(maskDiameter, contentWidth / 2f)
-            ViewCompat.setBackground(countdownOverlay, countdownMask)
-            ViewCompat.setBackground(countdownCard, null)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                if (!tinyScreen) {
-                    countdownCard.outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(view: View, outline: Outline) {
-                            outline.setOval(0, 0, view.width, view.width)
-                        }
-                    }
-                    countdownCard.clipToOutline = true
-                } else {
-                    countdownCard.clipToOutline = false
-                }
-            }
-        } else {
-            ViewCompat.setBackground(countdownOverlay, null)
-            countdownCard.setBackgroundResource(R.drawable.bg_player_panel)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                countdownCard.clipToOutline = false
-            }
-        }
-        // 圆屏四个角在屏幕外，上下多留一点，别让内容被圆边切掉
-        val horizontalPadding = (cardWidth * if (isRoundScreen) 0.07f else 0.08f).toInt()
-        val verticalPadding = (cardHeight * if (isRoundScreen) 0.10f else 0.06f).toInt()
+        OverlayPanelSpec.applyBackground(
+            countdownOverlay, countdownCard, countdownMask, contentWidth, isRoundScreen, metrics.tinyScreen,
+            metrics.fullScreen
+        )
+        val horizontalPadding = OverlayPanelSpec.horizontalPadding(metrics, isRoundScreen)
+        val verticalPadding = OverlayPanelSpec.verticalPadding(metrics, isRoundScreen)
         if (countdownPanelRoot.paddingLeft != horizontalPadding ||
             countdownPanelRoot.paddingTop != verticalPadding
         ) {
@@ -2759,39 +2658,4 @@ class ClockActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * 圆屏的圆遮罩，挂在整屏的 playerOverlay 上，所有尺寸都取当前 activity 坐标（与物理朝向无关）：
-     * 圆心固定在 (W/2, W/2)，直径由 activity 传入（非全屏 = W × 0.88，小屏全屏 = W），
-     * 当前屏幕比圆矮时（圆切屏）只在当前底边被裁。用 shape=oval 会被拉成椭圆，所以自己画。
-     */
-    private class CircleMaskDrawable(color: Int) : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
-        private var circleDiameter = 0f
-        private var circleCenterY = 0f
-
-        fun setCircle(diameter: Float, centerY: Float) {
-            if (circleDiameter == diameter && circleCenterY == centerY) return
-            circleDiameter = diameter
-            circleCenterY = centerY
-            invalidateSelf()
-        }
-
-        override fun draw(canvas: Canvas) {
-            if (circleDiameter <= 0f) return
-            canvas.drawCircle(bounds.exactCenterX(), circleCenterY, circleDiameter / 2f, paint)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            paint.alpha = alpha
-            invalidateSelf()
-        }
-
-        override fun setColorFilter(colorFilter: ColorFilter?) {
-            paint.colorFilter = colorFilter
-            invalidateSelf()
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
 }

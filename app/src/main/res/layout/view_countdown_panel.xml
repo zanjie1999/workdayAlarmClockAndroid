@@ -9,11 +9,14 @@
     android:paddingRight="16dp"
     android:paddingBottom="12dp">
 
+    <!-- 全按权重百分比分配：时间占大头，按钮行按较小比例 -->
     <TextView
         android:id="@+id/countdown_title"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="32dp"
         android:layout_marginBottom="4dp"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center"
         android:includeFontPadding="false"
         android:text="倒计时"
@@ -25,58 +28,86 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:autoSizeMaxTextSize="56sp"
-        android:autoSizeMinTextSize="14sp"
+        android:autoSizeMaxTextSize="120sp"
+        android:autoSizeMinTextSize="20sp"
         android:autoSizeStepGranularity="1sp"
         android:autoSizeTextType="uniform"
         android:gravity="center"
         android:includeFontPadding="false"
         android:maxLines="2"
-        android:text="0"
+        android:text="0:00"
         android:textColor="#FFFFFF"
-        app:autoSizeMaxTextSize="56sp"
-        app:autoSizeMinTextSize="14sp"
+        app:autoSizeMaxTextSize="120sp"
+        app:autoSizeMinTextSize="20sp"
         app:autoSizeStepGranularity="1sp"
         app:autoSizeTextType="uniform" />
 
+    <!-- 加时间按钮分两行，0.5 排在最前面 -->
     <LinearLayout
         android:id="@+id/countdown_add_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:orientation="horizontal">
+        android:layout_height="0dp"
+        android:layout_weight="0.62"
+        android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/countdown_add_1"
-            style="@style/CountdownButton"
-            android:text="1" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginBottom="6dp"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/countdown_add_2"
-            style="@style/CountdownButton"
-            android:text="2" />
+            <TextView
+                android:id="@+id/countdown_add_0_5"
+                style="@style/CountdownButton"
+                android:text="0.5" />
 
-        <TextView
-            android:id="@+id/countdown_add_3"
-            style="@style/CountdownButton"
-            android:text="3" />
+            <TextView
+                android:id="@+id/countdown_add_1"
+                style="@style/CountdownButton"
+                android:text="1" />
 
-        <TextView
-            android:id="@+id/countdown_add_5"
-            style="@style/CountdownButton"
-            android:text="5" />
+            <TextView
+                android:id="@+id/countdown_add_2"
+                style="@style/CountdownButton"
+                android:text="2" />
+        </LinearLayout>
 
-        <TextView
-            android:id="@+id/countdown_add_10"
-            style="@style/CountdownButton"
-            android:text="10" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/countdown_add_3"
+                style="@style/CountdownButton"
+                android:text="3" />
+
+            <TextView
+                android:id="@+id/countdown_add_5"
+                style="@style/CountdownButton"
+                android:text="5" />
+
+            <TextView
+                android:id="@+id/countdown_add_10"
+                style="@style/CountdownButton"
+                android:text="10" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/countdown_start_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginTop="8dp"
+        android:layout_height="0dp"
+        android:layout_weight="0.30"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/countdown_clear"
+            style="@style/CountdownButton"
+            android:text="清除" />
 
         <TextView
             android:id="@+id/countdown_start"
@@ -87,7 +118,9 @@
     <LinearLayout
         android:id="@+id/countdown_control_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="0dp"
+        android:layout_weight="0.16"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal"
         android:visibility="gone">
 
@@ -105,7 +138,9 @@
     <LinearLayout
         android:id="@+id/countdown_ok_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="0dp"
+        android:layout_weight="0.16"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal"
         android:visibility="gone">
 

@@ -415,8 +415,9 @@ class MainActivity : AppCompatActivity() {
             popupMenu.menu.findItem(MENU_SETTING_START + index)?.isChecked =
                 item.key in enabledSettings
         }
-        // 只有 go 发了 HASUPDATE 才显示「立即更新」
-        popupMenu.menu.findItem(MENU_CHECK_UPDATE)?.isVisible = MeUpdater.hasUpdate
+        // 主包有更新（go 发了 HASUPDATE）或者语音唤醒插件过旧，都显示「立即更新」
+        popupMenu.menu.findItem(MENU_CHECK_UPDATE)?.isVisible =
+            MeUpdater.hasUpdate || MeUpdater.pluginOutdated
         popupMenu.menu.findItem(TOGGLE_CAMERA_SERVER)?.isChecked =
             MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)
         popupMenu.menu.findItem(TOGGLE_COMPUTER_SPEAKER)?.isChecked =

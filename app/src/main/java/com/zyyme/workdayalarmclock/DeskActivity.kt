@@ -183,6 +183,13 @@ class DeskActivity : AppCompatActivity() {
     private val countdownListener = object : CountdownStore.Listener {
         override fun onCountdownChanged() {
             if (countdownOpen) countdownPanel.render()
+            when (CountdownStore.consumeOverlayAction()) {
+                CountdownStore.OVERLAY_SHOW ->
+                    if (CountdownStore.state == CountdownStore.STATE_RUNNING && !countdownOpen) {
+                        openCountdown()
+                    }
+                CountdownStore.OVERLAY_HIDE -> closeCountdown()
+            }
             // 到点时浮窗没开就弹出来（开着的由上面的 render 变成"时间到"）
             if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
                 openCountdown()
@@ -390,6 +397,7 @@ class DeskActivity : AppCompatActivity() {
             if (MeSettings.zyymetip(this,"desk")) {
                 listOf(
                     "点击右下角 歌曲名称 显示播放列表",
+                    "单击中间空白 唤醒小智AI",
                     "长按中间空白 显示菜单",
                     "双击中间空白 熄屏",
                     "在屏幕两侧边缘 上下滑动 调节亮度和音量",
@@ -422,6 +430,12 @@ class DeskActivity : AppCompatActivity() {
         FramebufferFrameRenderer.requestLatestFrame()
         CountdownStore.ensureLoaded(this)
         CountdownStore.addListener(countdownListener)
+        // 小智刚设了倒计时但当时不在这个界面：回来时把浮窗补出来
+        if (CountdownStore.consumeOverlayAction() == CountdownStore.OVERLAY_SHOW &&
+            CountdownStore.state == CountdownStore.STATE_RUNNING && !countdownOpen
+        ) {
+            openCountdown()
+        }
         // 到点那会儿不在这个界面：回来时把"时间到"补出来
         if (CountdownStore.state == CountdownStore.STATE_FINISHED && !countdownOpen) {
             openCountdown()
@@ -475,16 +489,20 @@ class DeskActivity : AppCompatActivity() {
         if (!::countdownOverlay.isInitialized || countdownOpen) return
         closePlayQueue()
         countdownOpen = true
-        // 居中的卡片，按屏幕收一下尺寸，小屏不至于占满
+        // 按通用浮窗标准绘制，和 Clock 播放控件一套尺寸与边距
         val root = findViewById<View>(R.id.desk_root)
         val w = root.width
         val h = root.height
         if (w > 0 && h > 0) {
             val density = resources.displayMetrics.density
+            val metrics = OverlayPanelSpec.measure(w, h, density, false)
             val lp = countdownCard.layoutParams
-            lp.width = minOf((380 * density).toInt(), (w * 0.55f).toInt())
-            lp.height = minOf((360 * density).toInt(), (h * 0.85f).toInt())
+            lp.width = metrics.panelWidth
+            lp.height = metrics.panelHeight
             countdownCard.layoutParams = lp
+            val hPad = OverlayPanelSpec.horizontalPadding(metrics, false)
+            val vPad = OverlayPanelSpec.verticalPadding(metrics, false)
+            findViewById<View>(R.id.desk_countdown_panel).setPadding(hPad, vPad, hPad, vPad)
         }
         countdownOverlay.visibility = View.VISIBLE
         countdownPanel.attach()

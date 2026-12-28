@@ -72,7 +72,7 @@ class WakeWordEngine : WakeWordHost, AudioDenoiseHost {
                         joiner = "$ASSET_DIR/joiner.int8.onnx"
                     ),
                     tokens = "$ASSET_DIR/tokens.txt",
-                    numThreads = 2,
+                    numThreads = 1,
                     modelType = "zipformer2"
                 ),
                 keywordsFile = "$ASSET_DIR/keywords.txt",

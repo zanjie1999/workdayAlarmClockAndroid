@@ -1081,13 +1081,18 @@ class MeService : Service() {
 
         override fun openClock(): String = this@MeService.openClock()
 
-        override fun startCountdown(minutes: Int, text: String): String {
-            if (minutes <= 0) return "倒计时时长必须大于 0 分钟"
+        override fun startCountdown(minutes: Float, text: String): String {
+            if (minutes < 0f) return "倒计时时长必须大于 0 分钟"
+            if (minutes == 0f) {
+                mainHandler.post { CountdownStore.cancelReminder(this@MeService) }
+                return "已取消倒计时"
+            }
             mainHandler.post { CountdownStore.startReminder(this@MeService, minutes, text) }
+            val minutesText = if (minutes % 1f == 0f) minutes.toInt().toString() else minutes.toString()
             return if (text.isBlank()) {
-                "已开始 ${minutes} 分钟倒计时，到时间会响铃"
+                "已开始 ${minutesText} 分钟倒计时，到时间会响铃"
             } else {
-                "已开始 ${minutes} 分钟倒计时，到时间会响铃并显示：$text"
+                "已开始 ${minutesText} 分钟倒计时，到时间会响铃并显示：$text"
             }
         }
 
@@ -2248,6 +2253,12 @@ class MeService : Service() {
                 wifiLock?.acquire()
             }
         }
+    }
+
+    /** 停止倒计时到点的提示音播放（不走停止键的按键绑定/小智逻辑） */
+    fun stopCountdownAlert() {
+        stopPlayback()
+        PlayQueueStore.onPlaybackChanged()
     }
 
     /**
@@ -3837,7 +3848,7 @@ class MeService : Service() {
         when (actionId) {
             KeyBindings.ACTION_AI_WAKE -> {
                 print2LogView("按键绑定 唤醒小智")
-                XiaozhiAssistant.start(chime = true)
+                XiaozhiAssistant.smartToggle(chime = true)
             }
             KeyBindings.ACTION_STOP -> {
                 ClockActivity.me?.showMsg("停止")

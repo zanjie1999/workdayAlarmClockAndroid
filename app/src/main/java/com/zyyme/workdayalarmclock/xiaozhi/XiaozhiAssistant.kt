@@ -15,6 +15,7 @@ import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
+import com.zyyme.workdayalarmclock.MeUpdater
 import com.zyyme.workdayalarmclock.MeViomiLed
 import com.zyyme.workdayalarmclock.MeYsLed
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
@@ -1114,10 +1115,17 @@ object XiaozhiAssistant {
             return
         }
         if (!VoiceWakeBridge.isPluginInstalled(ctx)) {
-            log("语音唤醒：插件未安装")
+            if (MeUpdater.isPluginOutdated(ctx)) {
+                // 插件装了但版本太旧：让主界面菜单里的「立即更新」显示出来
+                MeUpdater.onPluginOutdated()
+                log("语音唤醒：插件版本过旧，点击右上角菜单「立即更新」")
+            } else {
+                log("语音唤醒：插件未安装")
+            }
             restoreAudioMode()
             return
         }
+        MeUpdater.clearPluginOutdated()
         val keywords = MeSettings.getXiaozhiWakeKeywords(ctx)
         val threshold = MeSettings.getXiaozhiWakeThreshold(ctx)
         val signature = "$threshold|$keywords"

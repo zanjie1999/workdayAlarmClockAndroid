@@ -16,9 +16,11 @@ class CountdownPanel(
     root: View,
     private val onDismiss: () -> Unit
 ) {
+    private val titleView = root.findViewById<View>(R.id.countdown_title)
     private val timeView = root.findViewById<TextView>(R.id.countdown_time)
     private val addRow = root.findViewById<View>(R.id.countdown_add_row)
     private val startRow = root.findViewById<View>(R.id.countdown_start_row)
+    private val clearButton = root.findViewById<TextView>(R.id.countdown_clear)
     private val startButton = root.findViewById<TextView>(R.id.countdown_start)
     private val controlRow = root.findViewById<View>(R.id.countdown_control_row)
     private val pauseButton = root.findViewById<TextView>(R.id.countdown_pause)
@@ -37,11 +39,14 @@ class CountdownPanel(
     }
 
     init {
-        addRow.findViewById<View>(R.id.countdown_add_1).setOnClickListener { CountdownStore.addMinutes(context, 1) }
-        addRow.findViewById<View>(R.id.countdown_add_2).setOnClickListener { CountdownStore.addMinutes(context, 2) }
-        addRow.findViewById<View>(R.id.countdown_add_3).setOnClickListener { CountdownStore.addMinutes(context, 3) }
-        addRow.findViewById<View>(R.id.countdown_add_5).setOnClickListener { CountdownStore.addMinutes(context, 5) }
-        addRow.findViewById<View>(R.id.countdown_add_10).setOnClickListener { CountdownStore.addMinutes(context, 10) }
+        titleView.setOnClickListener { onDismiss() }
+        addRow.findViewById<View>(R.id.countdown_add_0_5).setOnClickListener { CountdownStore.addMinutes(context, 0.5f) }
+        addRow.findViewById<View>(R.id.countdown_add_1).setOnClickListener { CountdownStore.addMinutes(context, 1f) }
+        addRow.findViewById<View>(R.id.countdown_add_2).setOnClickListener { CountdownStore.addMinutes(context, 2f) }
+        addRow.findViewById<View>(R.id.countdown_add_3).setOnClickListener { CountdownStore.addMinutes(context, 3f) }
+        addRow.findViewById<View>(R.id.countdown_add_5).setOnClickListener { CountdownStore.addMinutes(context, 5f) }
+        addRow.findViewById<View>(R.id.countdown_add_10).setOnClickListener { CountdownStore.addMinutes(context, 10f) }
+        clearButton.setOnClickListener { CountdownStore.clear(context) }
         startButton.setOnClickListener { CountdownStore.start(context) }
         pauseButton.setOnClickListener {
             when (CountdownStore.state) {
@@ -95,8 +100,10 @@ class CountdownPanel(
         val ms = CountdownStore.currentMs()
         timeView.text = formatMs(ms)
         if (state == CountdownStore.STATE_IDLE) {
-            // 时间还是 0 时点"开始"没意义，置灰
+            // 时间是 0:00 时"清除"和"开始"都没有意义，置灰
             val usable = ms > 0L
+            clearButton.isEnabled = usable
+            clearButton.alpha = if (usable) 1f else 0.4f
             startButton.isEnabled = usable
             startButton.alpha = if (usable) 1f else 0.4f
         }
@@ -110,9 +117,9 @@ class CountdownPanel(
     companion object {
         private const val TICK_INTERVAL_MS = 200L
 
-        /** 毫秒 -> 显示文字：0 显示 "0"；1 小时内 "M:SS"；超过 1 小时 "H:MM:SS"（秒向上取整） */
+        /** 毫秒 -> 显示文字：0 显示 "0:00"；1 小时内 "M:SS"；超过 1 小时 "H:MM:SS"（秒向上取整） */
         fun formatMs(ms: Long): String {
-            if (ms <= 0L) return "0"
+            if (ms <= 0L) return "0:00"
             val totalSec = (ms + 999L) / 1000L
             val hours = totalSec / 3600L
             val minutes = (totalSec % 3600L) / 60L

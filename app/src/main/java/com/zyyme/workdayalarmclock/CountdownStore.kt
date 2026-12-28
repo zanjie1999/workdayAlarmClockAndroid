@@ -25,6 +25,11 @@ object CountdownStore {
     const val STATE_PAUSED = 2
     const val STATE_FINISHED = 3
 
+    /** 小智设/清倒计时时给界面的一次性浮窗动作，不持久化 */
+    const val OVERLAY_NONE = 0
+    const val OVERLAY_SHOW = 1
+    const val OVERLAY_HIDE = 2
+
     private const val PREFS_NAME = "countdown_state"
     private const val KEY_STATE = "state"
     private const val KEY_PENDING = "pending_ms"
@@ -54,8 +59,17 @@ object CountdownStore {
     private var loaded = false
     private var appContext: Context? = null
 
+    @Volatile private var pendingOverlayAction = OVERLAY_NONE
+
     private val listeners = CopyOnWriteArraySet<Listener>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 界面收到状态变化/回到前台时取走一次性浮窗动作 */
+    fun consumeOverlayAction(): Int {
+        val action = pendingOverlayAction
+        pendingOverlayAction = OVERLAY_NONE
+        return action
+    }
 
     /** 进程启动后第一次用到时把上次的状态读回来 */
     fun ensureLoaded(context: Context) {
@@ -99,11 +113,20 @@ object CountdownStore {
         else -> pendingMs
     }
 
-    /** 空闲时点 1 / 2 / 3 / 5 / 10：累加时长 */
-    fun addMinutes(context: Context, minutes: Int) {
+    /** 空闲时点 0.5 / 1 / 2 / 3 / 5 / 10：累加时长 */
+    fun addMinutes(context: Context, minutes: Float) {
         ensureLoaded(context)
-        if (state != STATE_IDLE || minutes <= 0) return
-        pendingMs += minutes * 60_000L
+        if (state != STATE_IDLE || minutes <= 0f) return
+        pendingMs += (minutes * 60_000L).toLong()
+        persist()
+        notifyChanged()
+    }
+
+    /** 清除已选时长（空闲时回到 0:00），不改动正在跑的倒计时 */
+    fun clear(context: Context) {
+        ensureLoaded(context)
+        if (state != STATE_IDLE || pendingMs == 0L) return
+        pendingMs = 0L
         persist()
         notifyChanged()
     }
@@ -160,9 +183,10 @@ object CountdownStore {
         notifyChanged()
     }
 
-    /** 点"好"：重置回初始状态，浮窗由界面自己收起 */
+    /** 点"好"：停掉到点提示音、重置回初始状态，浮窗由界面自己收起 */
     fun reset(context: Context) {
         ensureLoaded(context)
+        MeService.me?.stopCountdownAlert()
         state = STATE_IDLE
         pendingMs = 0L
         endAtWallMs = 0L
@@ -174,19 +198,30 @@ object CountdownStore {
     /**
      * 小智：直接开始一个带提醒文字的倒计时（会替换掉当前倒计时）。
      * 到点后时间位置显示 [text]，空串则显示"时间到"。
+     * 设好后弹出倒计时浮窗；不在时钟界面时把时钟拉到前台再弹。
      */
-    fun startReminder(context: Context, minutes: Int, text: String) {
+    fun startReminder(context: Context, minutes: Float, text: String) {
         ensureLoaded(context)
-        if (minutes <= 0) return
+        if (minutes <= 0f) return
         val ctx = context.applicationContext
         cancelAlarm(ctx)
         reminderText = text
-        pendingMs = minutes * 60_000L
+        pendingMs = (minutes * 60_000L).toLong()
         endAtElapsedMs = SystemClock.elapsedRealtime() + pendingMs
         endAtWallMs = System.currentTimeMillis() + pendingMs
         state = STATE_RUNNING
         scheduleAlarm(ctx, pendingMs)
         persist()
+        pendingOverlayAction = OVERLAY_SHOW
+        notifyChanged()
+        bringClockToFront(ctx)
+    }
+
+    /** 小智：取消当前倒计时并关闭倒计时浮窗 */
+    fun cancelReminder(context: Context) {
+        ensureLoaded(context)
+        pendingOverlayAction = OVERLAY_HIDE
+        stop(context)
         notifyChanged()
     }
 
@@ -213,8 +248,8 @@ object CountdownStore {
     }
 
     /**
-     * 到点时时钟界面不在前台：按「使用大屏时钟」开关拉起 Desk / Clock
-     * （和「自动回到时钟」、小智的「回到时钟」同一套），拉起来的界面会把"时间到"浮窗弹出来。
+     * 时钟界面不在前台时：按「使用大屏时钟」开关拉起 Desk / Clock
+     * （和「自动回到时钟」、小智的「回到时钟」同一套），拉起来的界面会弹倒计时浮窗。
      */
     private fun bringClockToFront(context: Context) {
         if (ClockActivity.me?.isActivityStarted == true || DeskActivity.me?.isActivityStarted == true) {
@@ -229,7 +264,7 @@ object CountdownStore {
             }
             appContext.startActivity(intent)
         } catch (e: Exception) {
-            MeService.me?.print2LogView("倒计时到点拉起时钟失败: ${e.message}")
+            MeService.me?.print2LogView("倒计时拉起时钟失败: ${e.message}")
         }
     }
 
