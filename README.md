@@ -314,6 +314,12 @@ http://设备IP:8880/abc/brightness
 可以使用内置浏览器打开Web控制台，实现点击即放的播放控制  
 <img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/40ef7d94-d976-49d2-bcc7-8df90c97ad1e" />
 
+#### 倒计时
+就像微波炉的按钮，时间按钮是累加的，比如你按1和0.5就是一分半  
+<img width="300" src="https://github.com/user-attachments/assets/0478006a-3501-4252-a809-8625e91259b4" />  
+还可以让AI设置“10分钟后提醒我关电源”这样的功能  
+<img width="300" src="https://github.com/user-attachments/assets/d767494d-0ac0-4bf3-8b84-74d9bdb99e26" />  
+
 
 ### 应用列表
 <img width="430" height="268" src="https://github.com/user-attachments/assets/48efb0ac-5c74-49f8-9de2-e72fe386a3ee" />
