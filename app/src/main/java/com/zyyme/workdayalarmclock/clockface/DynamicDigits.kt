@@ -142,11 +142,21 @@ internal class DynamicDigits {
         val bottom = shape.bottom
         val height = bottom - shape.top
         if (height <= 0f) return false
-        // Use the design envelope for scale so narrower times never zoom in.
-        val width = if (stacked) DESIGN_WIDTH else 2 * DESIGN_WIDTH
+        val progress = roll.layoutProgress(now)
+        val h1 = span(0, progress)
+        val h2 = span(1, progress)
+        val m1 = span(2, progress)
+        val m2 = span(3, progress)
+        // 横屏小时不补前导 0：1:03 而不是 01:03
+        val singleHour = !stacked && roll.slots[0].number == 0
+        val hours = if (singleHour) h2 else pairWidth(h1, h2)
+        val minutes = pairWidth(m1, m2)
+        // 横屏按当前实际数字宽度算缩放（例如 2:55 只有 3 个数字，不再按 4 位预留宽度），
+        // 竖屏仍用固定设计宽度，避免窄数字时整块放大
+        val width = if (stacked) DESIGN_WIDTH else hours + COLON_GAP + minutes
         val cap = if (stacked) 380f + 2 * ROW_CENTER else 380f
         val center = shape.top + height / 2f
-        val limit = if (shape.curved) .5f else if (stacked) .82f else .682f
+        val limit = if (shape.curved) .5f else if (stacked) .82f else .72f
         val band = minOf(height * limit, shape.width * .92f * cap / width)
         val safeWidth = shape.bandWidth(center - band / 2, center + band / 2) * .96f
         val scale = minOf(band / cap, safeWidth / width)
@@ -168,15 +178,6 @@ internal class DynamicDigits {
         hsv[1] = saturation * .954f
         hsv[2] = (brightness + .051f).coerceAtMost(1f)
         val highlight = Color.HSVToColor(hsv)
-        val progress = roll.layoutProgress(now)
-        val h1 = span(0, progress)
-        val h2 = span(1, progress)
-        val m1 = span(2, progress)
-        val m2 = span(3, progress)
-        // 横屏小时不补前导 0：1:03 而不是 01:03
-        val singleHour = !stacked && roll.slots[0].number == 0
-        val hours = if (singleHour) h2 else pairWidth(h1, h2)
-        val minutes = pairWidth(m1, m2)
         // Center each row in portrait, or the entire string including the colon in landscape.
         val colon = (hours - minutes) / 2f
         val hourEnd = if (stacked) hours / 2f else colon - COLON_GAP / 2f

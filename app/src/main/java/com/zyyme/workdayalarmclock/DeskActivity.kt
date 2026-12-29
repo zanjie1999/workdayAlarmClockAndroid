@@ -110,6 +110,7 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val clockTicker = AlignedTicker(handler)
     private var returnPackage: String? = null
     private val fullscreenRestoreRunnable = Runnable {
         if (!isFinishing) setFullscreen()
@@ -334,7 +335,7 @@ class DeskActivity : AppCompatActivity() {
             ensureLyricsRefresh(position)
             updateProgress(position, service?.getPlaybackDuration() ?: 0)
             updateVolumeControl()
-            handler.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L)
+            clockTicker.scheduleNext(this, 1000L)
         }
     }
 
@@ -2315,7 +2316,7 @@ class DeskActivity : AppCompatActivity() {
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)
         resetConfirmKeyLongPress()
         handler.removeCallbacks(refreshRunnable)
-        handler.removeCallbacks(nonLyricsRefreshRunnable)
+        clockTicker.cancel(nonLyricsRefreshRunnable)
         handler.removeCallbacks(hourlyUpdateRunnable)
         handler.removeCallbacks(hideFramebufferControlsRunnable)
         hideFramebufferFrame()

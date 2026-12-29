@@ -116,6 +116,7 @@ class ClockActivity : AppCompatActivity() {
     @Volatile var isActivityStarted = false
 
     private var timeHandler: Handler = Handler()
+    private val clockTicker = AlignedTicker(timeHandler)
     private var runnable: Runnable? = null
     private lateinit var clockFaceContainer: FrameLayout
     private lateinit var clockFace: ClockFace
@@ -534,6 +535,8 @@ class ClockActivity : AppCompatActivity() {
         // 歌词播放时提高刷新频率，其余情况仍按秒刷新
         runnable = object : Runnable {
             override fun run() {
+                // 先取时间，避免下面更新播放进度等操作把这一拍的时间采样拖晚
+                val now = Date()
                 val service = MeService.me
                 val millis = service?.getPlaybackPosition()
                 val duration = service?.getPlaybackDuration() ?: 0
@@ -541,15 +544,15 @@ class ClockActivity : AppCompatActivity() {
                 setTextIfChanged(tvSongName, service?.lastEcho.orEmpty())
                 val showPause = service?.shouldShowPauseIcon() == true
                 if (playButton.isSelected != showPause) playButton.isSelected = showPause
-                refreshClockFace(Date(), millis, duration)
+                refreshClockFace(now, millis, duration)
                 if ((showLyrics && millis != null) || service?.weatherAlText?.isNotEmpty() == true) {
-                    timeHandler.postDelayed(this, 250)
+                    clockTicker.scheduleNext(this, 250L)
                 } else {
-                    timeHandler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
+                    clockTicker.scheduleNext(this, 1000L)
                 }
             }
         }
-        timeHandler.postDelayed(runnable as Runnable, 1000 - System.currentTimeMillis() % 1000)
+        (runnable as Runnable).let { clockTicker.start(it, 1000L) }
 
     }
 
@@ -2279,9 +2282,7 @@ class ClockActivity : AppCompatActivity() {
         resetConfirmKeyLongPress()
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
-        if (runnable != null) {
-            timeHandler.removeCallbacks(runnable!!)
-        }
+        runnable?.let { clockTicker.cancel(it) }
         hideFramebufferFrame()
         if (::wallpaperView.isInitialized) hideClockWallpaper()
 //        stopService(Intent(this, MeService::class.java))
