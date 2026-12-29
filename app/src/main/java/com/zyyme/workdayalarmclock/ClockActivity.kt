@@ -61,6 +61,9 @@ import com.zyyme.workdayalarmclock.camera.FramebufferFrameRenderer
 import com.zyyme.workdayalarmclock.camera.FramebufferVideoRenderer
 import com.zyyme.workdayalarmclock.clockface.ClockFace
 import com.zyyme.workdayalarmclock.clockface.ClockFaceState
+import com.zyyme.workdayalarmclock.clockface.ClockFaceStyle
+import com.zyyme.workdayalarmclock.clockface.ClassicClockFace
+import com.zyyme.workdayalarmclock.clockface.DynamicClockFace
 import com.zyyme.workdayalarmclock.clockface.FaceGeometry
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
@@ -114,7 +117,9 @@ class ClockActivity : AppCompatActivity() {
 
     private var timeHandler: Handler = Handler()
     private var runnable: Runnable? = null
+    private lateinit var clockFaceContainer: FrameLayout
     private lateinit var clockFace: ClockFace
+    private var clockFaceStyle = ClockFaceStyle.CLASSIC
 
     /** 过渡结束后再补一次全屏，专治旧系统状态栏回弹 */
     private val fullscreenRestoreRunnable = Runnable {
@@ -197,11 +202,11 @@ class ClockActivity : AppCompatActivity() {
     private var badgeMode = false
     private var badgeState = BADGE_STATE_CLOCK
 
-    /**
-     * 缩小时钟：0 关，1~10 是界面上显示的数字，实际分母是"数字 + 2"。
-     * 时间和日期各占可用高度的 1/(N+2)，中间空出来给壁纸。
-     */
-    private var shrinkClock = 0
+    // 表盘专属设置行（由当前表盘提供，动态挂进抽屉）
+    private lateinit var faceOptionsContainer: LinearLayout
+    private val faceOptionRows = mutableListOf<View>()
+    private val faceOptionValueViews = mutableListOf<TextView>()
+    private var faceOptionIds: List<String> = emptyList()
 
     // 左右边缘滑动：左亮度、右音量
     private var sideGesture = SIDE_GESTURE_NONE
@@ -269,6 +274,8 @@ class ClockActivity : AppCompatActivity() {
 
     fun showMsg(msg: String) {
         runOnUiThread {
+            // 播放控件显示时临时消息一律不显示
+            if (isPlayerOverlayVisible()) return@runOnUiThread
             showMsgUntil = SystemClock.elapsedRealtime() + 3000
             showMsgText = msg
             if (::clockFace.isInitialized) {
@@ -277,6 +284,9 @@ class ClockActivity : AppCompatActivity() {
             }
         }
     }
+
+    private fun isPlayerOverlayVisible(): Boolean =
+        ::playerOverlay.isInitialized && playerOverlay.visibility == View.VISIBLE
 
     /**
      * 顶部歌词条的内容：这首歌有歌词就一直走歌词（当前这句没字就空着），
@@ -316,7 +326,7 @@ class ClockActivity : AppCompatActivity() {
     ) {
         if (!::clockFace.isInitialized) return
         val service = MeService.me
-        val message = if (SystemClock.elapsedRealtime() < showMsgUntil) showMsgText else null
+        val message = if (SystemClock.elapsedRealtime() < showMsgUntil && !isPlayerOverlayVisible()) showMsgText else null
         clockFace.submitState(
             ClockFaceState(
                 now = now,
@@ -331,6 +341,42 @@ class ClockActivity : AppCompatActivity() {
                 message = message
             )
         )
+    }
+
+    private fun createClockFace(style: ClockFaceStyle): ClockFace = when (style) {
+        ClockFaceStyle.CLASSIC -> ClassicClockFace(this)
+        ClockFaceStyle.DYNAMIC -> DynamicClockFace(this)
+    }
+
+    private fun installClockFace(style: ClockFaceStyle) {
+        clockFaceStyle = style
+        if (::clockFace.isInitialized) clockFace.onActiveChanged(false)
+        clockFaceContainer.removeAllViews()
+        val face = createClockFace(style)
+        clockFace = face
+        clockFaceContainer.addView(
+            face.view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    private fun toggleClockStyle() {
+        val next = if (clockFaceStyle == ClockFaceStyle.CLASSIC) {
+            ClockFaceStyle.DYNAMIC
+        } else {
+            ClockFaceStyle.CLASSIC
+        }
+        ClockFaceStyle.save(this, next)
+        installClockFace(next)
+        applyClockGeometry()
+        if (isActivityStarted) clockFace.onActiveChanged(true)
+        applyClockThemeColors()
+        refreshClockFace()
+        updateDrawerValues()
+        applyDrawerLayout()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -387,12 +433,11 @@ class ClockActivity : AppCompatActivity() {
                 releaseWallpaperPlayer()
             }
         })
-        clockFace = findViewById(R.id.clock_face)
+        clockFaceContainer = findViewById(R.id.clock_face_container)
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         badgeMode = MeSettings.isEnabled(this, MeSettings.KEY_BADGE_MODE)
-        shrinkClock = MeSettings.getInt(this, MeSettings.KEY_CLOCK_SHRINK, 0).coerceIn(0, 10)
         badgeState = if (badgeMode) BADGE_STATE_WALLPAPER else BADGE_STATE_CLOCK
-        clockFace.setShrinkLevel(shrinkClock)
+        installClockFace(ClockFaceStyle.read(this))
 
         // 播放器遮罩、上滑抽屉、整屏手势
         setupPlayerOverlay()
@@ -441,7 +486,7 @@ class ClockActivity : AppCompatActivity() {
             }
         }
 
-        val faceView = clockFace.view
+        val faceView = clockFaceContainer
         faceView.post {
             // 延迟进行字体大小调整  初始化完后延时执行
             setFullScreenClock()
@@ -604,12 +649,17 @@ class ClockActivity : AppCompatActivity() {
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         loadClockWallpaper()
         scheduleHourlyWallpaperUpdates()
+        applyClockGeometry()
+    }
 
+    private fun applyClockGeometry() {
+        if (!::clockFaceContainer.isInitialized || !::clockFace.isInitialized) return
         val displayMetrics = DisplayMetrics()
         windowManager.defaultDisplay.getMetrics(displayMetrics)
-        val faceView = clockFace.view
+        val faceView = clockFaceContainer
         var realHeightPixels = faceView.height
         val realWidthPixels = faceView.width
+        if (realHeightPixels <= 0 || realWidthPixels <= 0) return
         if (Build.MODEL == "HPN_XH") {
             // Android4.4的HPN_XH少了一个状态栏的高度
             val statusBarId = resources.getIdentifier("status_bar_height", "dimen", "android")
@@ -868,22 +918,23 @@ class ClockActivity : AppCompatActivity() {
     }
 
     private val drawerRows: List<View>
-        get() = listOf(
-            findViewById(R.id.row_return),
-            findViewById(R.id.row_countdown),
-            findViewById(R.id.row_applist),
-            findViewById(R.id.row_rotation),
-            findViewById(R.id.row_dark),
-            findViewById(R.id.row_lyrics),
-            findViewById(R.id.row_no_seconds),
-            findViewById(R.id.row_24h),
-            findViewById(R.id.row_keep_screen),
-            findViewById(R.id.row_badge),
-            findViewById(R.id.row_shrink_clock),
-            findViewById(R.id.row_wallpaper),
-            findViewById(R.id.row_reset_wallpaper),
-            findViewById(R.id.row_next_wallpaper)
-        )
+        get() {
+            val rows = mutableListOf<View>()
+            rows.add(findViewById(R.id.row_return))
+            rows.add(findViewById(R.id.row_countdown))
+            rows.add(findViewById(R.id.row_applist))
+            rows.add(findViewById(R.id.row_rotation))
+            rows.add(findViewById(R.id.row_clock_style))
+            rows.addAll(faceOptionRows)
+            rows.add(findViewById(R.id.row_lyrics))
+            rows.add(findViewById(R.id.row_24h))
+            rows.add(findViewById(R.id.row_keep_screen))
+            rows.add(findViewById(R.id.row_badge))
+            rows.add(findViewById(R.id.row_wallpaper))
+            rows.add(findViewById(R.id.row_reset_wallpaper))
+            rows.add(findViewById(R.id.row_next_wallpaper))
+            return rows
+        }
 
     // ---------------- 播放器遮罩 ----------------
 
@@ -960,6 +1011,12 @@ class ClockActivity : AppCompatActivity() {
         if (!::playerOverlay.isInitialized) return
         closeClockDrawer()
         hideCountdownOverlay()
+        // 播放控件出现时收起临时消息，之后也不再补显示
+        if (showMsgUntil != 0L || showMsgText != null) {
+            showMsgUntil = 0L
+            showMsgText = null
+            if (::clockFace.isInitialized) refreshClockFace()
+        }
         updatePlayerOverlay()
         // 每次打开都从播放控件开始显示（上次可能滑到了列表）
         if (::playerCardScroll.isInitialized) playerCardScroll.scrollTo(0, 0)
@@ -1141,6 +1198,7 @@ class ClockActivity : AppCompatActivity() {
     private fun setupClockDrawer() {
         menuDrawer = findViewById(R.id.menu_drawer)
         drawerScrim = findViewById(R.id.drawer_scrim)
+        faceOptionsContainer = findViewById(R.id.face_options_container)
         drawerScrim.setOnClickListener { closeClockDrawer() }
         findViewById<View>(R.id.row_return).setOnClickListener {
             closeClockDrawer()
@@ -1157,13 +1215,11 @@ class ClockActivity : AppCompatActivity() {
             showCountdownOverlay()
         }
         findViewById<View>(R.id.row_rotation).setOnClickListener { rotateScreen() }
-        findViewById<View>(R.id.row_dark).setOnClickListener { toggleDarkMode() }
+        findViewById<View>(R.id.row_clock_style).setOnClickListener { toggleClockStyle() }
         findViewById<View>(R.id.row_lyrics).setOnClickListener { toggleLyrics() }
-        findViewById<View>(R.id.row_no_seconds).setOnClickListener { toggleShowSeconds() }
         findViewById<View>(R.id.row_24h).setOnClickListener { toggle24Hour() }
         findViewById<View>(R.id.row_keep_screen).setOnClickListener { toggleKeepScreenOn() }
         findViewById<View>(R.id.row_badge).setOnClickListener { toggleBadgeMode() }
-        findViewById<View>(R.id.row_shrink_clock).setOnClickListener { cycleShrinkClock() }
         findViewById<View>(R.id.row_wallpaper).setOnClickListener {
             closeClockDrawer()
             chooseWallpaper()
@@ -1217,33 +1273,84 @@ class ClockActivity : AppCompatActivity() {
     }
 
     private fun updateDrawerValues() {
-        findViewById<TextView>(R.id.tv_dark_value).text = if (isDarkModeOn()) "开" else "关"
+        findViewById<TextView>(R.id.tv_clock_style_value).text = clockFaceStyle.label
         findViewById<TextView>(R.id.tv_lyrics_value).text =
             if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"
-        findViewById<TextView>(R.id.tv_no_seconds_value).text =
-            if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) "开" else "关"
         findViewById<TextView>(R.id.tv_24h_value).text =
             if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "开" else "关"
         findViewById<TextView>(R.id.tv_keep_screen_value).text =
             if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) "开" else "关"
         findViewById<TextView>(R.id.tv_badge_value).text = if (badgeMode) "开" else "关"
-        findViewById<TextView>(R.id.tv_shrink_value).text =
-            if (shrinkClock > 0) shrinkClock.toString() else "关"
+        bindFaceOptions()
+    }
+
+    /** 把当前表盘提供的设置选项挂进抽屉 */
+    private fun bindFaceOptions() {
+        if (!::clockFace.isInitialized || !::faceOptionsContainer.isInitialized) return
+        val options = clockFace.options()
+        val ids = options.map { it.id }
+        if (ids != faceOptionIds) {
+            faceOptionsContainer.removeAllViews()
+            faceOptionRows.clear()
+            faceOptionValueViews.clear()
+            val density = resources.displayMetrics.density
+            val rowHeight = (48 * density).toInt()
+            val rowPadding = (20 * density).toInt()
+            val selectable = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, selectable, true)
+            options.forEach { option ->
+                val row = LinearLayout(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, rowHeight)
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    if (selectable.resourceId != 0) setBackgroundResource(selectable.resourceId)
+                    setPadding(rowPadding, 0, rowPadding, 0)
+                }
+                val title = TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                    text = option.title
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                }
+                val valueView = TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    text = option.value
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                }
+                row.addView(title)
+                row.addView(valueView)
+                row.setOnClickListener { onFaceOptionClicked(option.id) }
+                faceOptionsContainer.addView(row)
+                faceOptionRows.add(row)
+                faceOptionValueViews.add(valueView)
+            }
+            faceOptionIds = ids
+        }
+        options.forEachIndexed { index, option ->
+            faceOptionValueViews.getOrNull(index)?.text = option.value
+        }
+    }
+
+    private fun onFaceOptionClicked(id: String) {
+        clockFace.onOptionClick(id)
+        showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+        applyClockThemeColors()
+        refreshClockFace()
+        updateDrawerValues()
+        applyDrawerLayout()
     }
 
     /** 暗色模式开 = 时钟亮色主题关（和 main 菜单里那个开关同一套变量） */
     private fun isDarkModeOn(): Boolean = !MeSettings.isEnabled(this, MeSettings.KEY_WHITE)
 
-    private fun toggleDarkMode() {
-        MeSettings.setEnabled(this, MeSettings.KEY_WHITE, isDarkModeOn())
-        // 只换颜色，不切 AppCompat 的夜间模式，避免整个界面重载
-        applyClockThemeColors()
-        updateDrawerValues()
-    }
-
-    /** 亮色/暗色就地换色：背景和时钟文字跟着来，不重载 Activity */
+    /** 亮/暗色就地换色；非经典表盘固定暗色配色 */
     private fun applyClockThemeColors() {
-        val dark = isDarkModeOn()
+        val dark = if (clockFaceStyle == ClockFaceStyle.CLASSIC) isDarkModeOn() else true
         val background = if (dark) Color.BLACK else Color.WHITE
         window.setBackgroundDrawable(ColorDrawable(background))
         clockFace.setDarkTheme(dark)
@@ -1254,13 +1361,6 @@ class ClockActivity : AppCompatActivity() {
         MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, enabled)
         showLyrics = enabled
         MeService.me?.syncLyricsSetting()
-        refreshClockFace()
-        updateDrawerValues()
-    }
-
-    private fun toggleShowSeconds() {
-        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
-        MeSettings.setEnabled(this, MeSettings.KEY_TSS, enabled)
         refreshClockFace()
         updateDrawerValues()
     }
@@ -1302,23 +1402,6 @@ class ClockActivity : AppCompatActivity() {
             badgeState = BADGE_STATE_CLOCK
             setBadgeClockVisible(true)
         }
-        updateDrawerValues()
-    }
-
-    /**
-     * 缩小时钟：0→1→2…→10→0，分母是"数字 + 2"。
-     * 缩小之后顶部条收起，歌词没地方显示了，所以顺手把歌词关一次（不锁定，用户还能再打开）。
-     */
-    private fun cycleShrinkClock() {
-        shrinkClock = if (shrinkClock >= 10) 0 else shrinkClock + 1
-        MeSettings.setInt(this, MeSettings.KEY_CLOCK_SHRINK, shrinkClock)
-        if (shrinkClock > 0 && MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
-            MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, false)
-            showLyrics = false
-            MeService.me?.syncLyricsSetting()
-        }
-        clockFace.setShrinkLevel(shrinkClock)
-        refreshClockFace()
         updateDrawerValues()
     }
 
@@ -1386,7 +1469,24 @@ class ClockActivity : AppCompatActivity() {
                 return false
             }
         })
+        var bannerGestureActive = false
         touchLayer.setOnTouchListener { v, event ->
+            // 灵动数字的顶部通知条：按住上划隐藏，整次手势归通知条，不再走整屏手势
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    bannerGestureActive = clockFace.handleNotificationTouch(event)
+                    if (bannerGestureActive) return@setOnTouchListener true
+                }
+                MotionEvent.ACTION_MOVE -> if (bannerGestureActive) {
+                    clockFace.handleNotificationTouch(event)
+                    return@setOnTouchListener true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (bannerGestureActive) {
+                    bannerGestureActive = false
+                    clockFace.handleNotificationTouch(event)
+                    return@setOnTouchListener true
+                }
+            }
             // 左右边缘 8% 内按下：整次手势归边缘滑动，不再喂给 GestureDetector
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {

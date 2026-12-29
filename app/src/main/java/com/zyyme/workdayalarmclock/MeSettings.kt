@@ -40,6 +40,8 @@ object MeSettings {
     const val KEY_BADGE_MODE = "badge_mode"
     // 缩小时钟：0 关，1~10 表示时间/日期各占可用高度的 1/(N+2)
     const val KEY_CLOCK_SHRINK = "clock_shrink"
+    const val KEY_CLOCK_STYLE = "clock_style"
+    const val KEY_DYNAMIC_PALETTE = "dynamic_palette"
     // 开机开热点（辅助功能）
     const val KEY_AP = "ap"
     // 自动回到时钟
@@ -194,7 +196,7 @@ object MeSettings {
         KEY_CAMERA_BRIGHTNESS_3, KEY_CAMERA_BRIGHTNESS_4, KEY_CAMERA_AUTO_WAKE_LEVEL,
         KEY_DESK_LYRICS_POSITION, KEY_XIAOZHI_SILENCE_TIMEOUT,
         KEY_DESK_SLOT_TOP_LEFT, KEY_DESK_SLOT_TOP_RIGHT,
-        KEY_DESK_SLOT_BOTTOM_LEFT, KEY_DESK_SLOT_BOTTOM_RIGHT
+        KEY_DESK_SLOT_BOTTOM_LEFT, KEY_DESK_SLOT_BOTTOM_RIGHT, KEY_DYNAMIC_PALETTE
     )
 
     private val FLOAT_KEYS = setOf(KEY_XIAOZHI_WAKE_THRESHOLD)
@@ -205,7 +207,7 @@ object MeSettings {
         KEY_SCREEN_TIMER_ON, KEY_SCREEN_TIMER_OFF,
         KEY_XIAOZHI_OTA_URL, KEY_XIAOZHI_WS_URL, KEY_XIAOZHI_TOKEN,
         KEY_XIAOZHI_DEVICE_MAC, KEY_XIAOZHI_CLIENT_ID, KEY_XIAOZHI_MODE,
-        KEY_XIAOZHI_WAKE_KEYWORDS
+        KEY_XIAOZHI_WAKE_KEYWORDS, KEY_CLOCK_STYLE
     )
 
     private val STRING_SET_KEYS = setOf(KEY_NOTIFICATION_FORWARD_BLACKLIST)

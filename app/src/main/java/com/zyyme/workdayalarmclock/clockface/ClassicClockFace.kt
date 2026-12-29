@@ -5,12 +5,15 @@ import android.graphics.Color
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
 import com.zyyme.workdayalarmclock.CircularMusicProgressView
+import com.zyyme.workdayalarmclock.MeService
+import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.R
 import java.text.SimpleDateFormat
 
@@ -27,6 +30,10 @@ class ClassicClockFace @JvmOverloads constructor(
     private companion object {
         /** 缩小时钟时日期那一行往下压一点，缩小的倍数 */
         const val SHRINK_DATE_TOP_PADDING_RATIO = 0.30f
+
+        const val OPTION_DARK = "dark"
+        const val OPTION_NO_SECONDS = "no_seconds"
+        const val OPTION_SHRINK = "shrink"
     }
 
     private val rootLayout: LinearLayout
@@ -68,6 +75,7 @@ class ClassicClockFace @JvmOverloads constructor(
         tvTime = findViewById(R.id.tv_time)
         tvDate = findViewById(R.id.tv_date)
         circularMusicProgress = findViewById(R.id.circular_music_progress)
+        shrinkClock = MeSettings.getInt(context, MeSettings.KEY_CLOCK_SHRINK, 0).coerceIn(0, 10)
         setupClockTextAutoSize()
     }
 
@@ -121,16 +129,41 @@ class ClassicClockFace @JvmOverloads constructor(
         applyClockTopBarLayout(true)
     }
 
-    override fun setShrinkLevel(level: Int) {
-        val target = level.coerceIn(0, 10)
-        if (target == shrinkClock) return
-        shrinkClock = target
-        // 缩小开关会改变时间/日期要不要换行，格式得跟着重算
-        applyClockTimeFormat()
-        // 圆屏上缩小与否决定上下边距（贴边 / H/8），可用高度跟着变
-        applyRoundVerticalLayout()
-        applyClockTopBarLayout(true)
+    override fun options(): List<ClockFaceOption> {
+        val dark = !MeSettings.isEnabled(context, MeSettings.KEY_WHITE)
+        val noSeconds = MeSettings.isEnabled(context, MeSettings.KEY_TSS)
+        return listOf(
+            ClockFaceOption(OPTION_DARK, "暗色模式", if (dark) "开" else "关"),
+            ClockFaceOption(OPTION_NO_SECONDS, "时钟不显示秒", if (noSeconds) "开" else "关"),
+            ClockFaceOption(OPTION_SHRINK, "缩小时钟", if (shrinkClock > 0) shrinkClock.toString() else "关")
+        )
     }
+
+    override fun onOptionClick(id: String) {
+        when (id) {
+            OPTION_DARK -> {
+                MeSettings.setEnabled(context, MeSettings.KEY_WHITE, !MeSettings.isEnabled(context, MeSettings.KEY_WHITE))
+            }
+            OPTION_NO_SECONDS -> {
+                MeSettings.setEnabled(context, MeSettings.KEY_TSS, !MeSettings.isEnabled(context, MeSettings.KEY_TSS))
+            }
+            OPTION_SHRINK -> {
+                shrinkClock = if (shrinkClock >= 10) 0 else shrinkClock + 1
+                MeSettings.setInt(context, MeSettings.KEY_CLOCK_SHRINK, shrinkClock)
+                if (shrinkClock > 0 && MeSettings.isEnabled(context, MeSettings.KEY_LYRICS)) {
+                    MeSettings.setEnabled(context, MeSettings.KEY_LYRICS, false)
+                    MeService.me?.syncLyricsSetting()
+                }
+                // 缩小开关会改变时间/日期要不要换行，格式得跟着重算
+                applyClockTimeFormat()
+                // 圆屏上缩小与否决定上下边距（贴边 / H/8），可用高度跟着变
+                applyRoundVerticalLayout()
+                applyClockTopBarLayout(true)
+            }
+        }
+    }
+
+    override fun handleNotificationTouch(event: MotionEvent): Boolean = false
 
     override fun setDarkTheme(dark: Boolean) {
         val foreground = if (dark) Color.WHITE else Color.BLACK

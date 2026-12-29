@@ -78,8 +78,8 @@
             android:layout_gravity="center" />
     </FrameLayout>
 
-    <com.zyyme.workdayalarmclock.clockface.ClassicClockFace
-        android:id="@+id/clock_face"
+    <FrameLayout
+        android:id="@+id/clock_face_container"
         android:layout_width="0dp"
         android:layout_height="0dp"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -500,8 +500,9 @@
                 android:textSize="16sp" />
         </LinearLayout>
 
+
         <LinearLayout
-            android:id="@+id/row_dark"
+            android:id="@+id/row_clock_style"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackground"
@@ -517,19 +518,25 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:gravity="center_vertical|start"
-                android:text="暗色模式"
+                android:text="时钟样式"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
 
             <TextView
-                android:id="@+id/tv_dark_value"
+                android:id="@+id/tv_clock_style_value"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:gravity="center_vertical|end"
-                android:text="关"
+                android:text="经典"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/face_options_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
 
         <LinearLayout
             android:id="@+id/row_lyrics"
@@ -562,36 +569,6 @@
                 android:textSize="16sp" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/row_no_seconds"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="20dp"
-            android:paddingRight="20dp">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center_vertical|start"
-                android:text="时钟不显示秒"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/tv_no_seconds_value"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:gravity="center_vertical|end"
-                android:text="关"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/row_24h"
@@ -686,36 +663,6 @@
                 android:textSize="16sp" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/row_shrink_clock"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="20dp"
-            android:paddingRight="20dp">
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:gravity="center_vertical|start"
-                android:text="缩小时钟"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/tv_shrink_value"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:gravity="center_vertical|end"
-                android:text="关"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp" />
-        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/row_wallpaper"
