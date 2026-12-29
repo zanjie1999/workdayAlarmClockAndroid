@@ -202,6 +202,10 @@ class ClockActivity : AppCompatActivity() {
     private var badgeMode = false
     private var badgeState = BADGE_STATE_CLOCK
 
+    /** /fb 投屏进行中：投屏画面当作"壁纸"那一档，交互按吧唧模式轮 */
+    private fun isFramebufferCasting(): Boolean =
+        FramebufferFrameRenderer.isStreaming() || FramebufferVideoRenderer.isActive()
+
     // 表盘专属设置行（由当前表盘提供，动态挂进抽屉）
     private lateinit var faceOptionsContainer: LinearLayout
     private val faceOptionRows = mutableListOf<View>()
@@ -684,8 +688,8 @@ class ClockActivity : AppCompatActivity() {
         applyPlayerPanelLayout()
         applyDrawerLayout()
         applyCountdownLayout()
-        // 吧唧模式在"只剩壁纸"那一档时不显示时间层
-        setBadgeClockVisible(!badgeMode || badgeState != BADGE_STATE_WALLPAPER)
+        // 吧唧模式或 /fb 串流中在"只剩壁纸/投屏画面"那一档时不显示时间层
+        setBadgeClockVisible(!(badgeMode || isFramebufferCasting()) || badgeState != BADGE_STATE_WALLPAPER)
     }
 
     /**
@@ -1020,7 +1024,7 @@ class ClockActivity : AppCompatActivity() {
         updatePlayerOverlay()
         // 每次打开都从播放控件开始显示（上次可能滑到了列表）
         if (::playerCardScroll.isInitialized) playerCardScroll.scrollTo(0, 0)
-        if (badgeMode) {
+        if (badgeMode || isFramebufferCasting()) {
             badgeState = BADGE_STATE_PLAYER
             // 播放器底下留着时间，收起来时一起淡掉
             setBadgeClockVisible(true)
@@ -1049,11 +1053,12 @@ class ClockActivity : AppCompatActivity() {
         queueEmpty.setEmptyVisible(!loading && items.isEmpty())
     }
 
-    /** 时间层/播放器一起收掉；吧唧模式下收完只剩壁纸 */
+    /** 时间层/播放器一起收掉；吧唧模式或 /fb 串流中收完只剩壁纸/投屏画面 */
     private fun hideTransientUi() {
-        if (badgeMode) badgeState = BADGE_STATE_WALLPAPER
+        val badgeLike = badgeMode || isFramebufferCasting()
+        if (badgeLike) badgeState = BADGE_STATE_WALLPAPER
         hidePlayerOverlay()
-        if (badgeMode) setBadgeClockVisible(false)
+        if (badgeLike) setBadgeClockVisible(false)
     }
 
     private fun setBadgeClockVisible(visible: Boolean) {
@@ -1070,9 +1075,9 @@ class ClockActivity : AppCompatActivity() {
         if (wallpaperMaskView.visibility != target) wallpaperMaskView.visibility = target
     }
 
-    /** 整屏单击：普通模式直接出播放器，吧唧模式按 壁纸→时间→播放器 轮 */
+    /** 整屏单击：普通模式直接出播放器，吧唧模式（或 /fb 串流中）按 壁纸→时间→播放器 轮 */
     private fun onClockTapped() {
-        if (!badgeMode) {
+        if (!badgeMode && !isFramebufferCasting()) {
             showPlayerOverlay()
             return
         }
@@ -1093,7 +1098,7 @@ class ClockActivity : AppCompatActivity() {
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         if (playerOverlay.visibility != View.VISIBLE) return
         playerOverlay.animate().cancel()
-        playerOverlay.animate().alpha(0f).setDuration(160).withEndAction {
+        playerOverlay.animate().alpha(0f).setDuration(160).endActionCompat {
             if (!isFinishing && playerOverlay.visibility == View.VISIBLE && playerOverlay.alpha == 0f) {
                 playerOverlay.visibility = View.GONE
             }
@@ -1104,7 +1109,7 @@ class ClockActivity : AppCompatActivity() {
         if (!::playerOverlay.isInitialized) return
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         val overlayVisible = playerOverlay.visibility == View.VISIBLE
-        val badgeShowing = badgeMode && badgeState != BADGE_STATE_WALLPAPER
+        val badgeShowing = (badgeMode || isFramebufferCasting()) && badgeState != BADGE_STATE_WALLPAPER
         if ((overlayVisible || badgeShowing) && !drawerOpen) {
             timeHandler.postDelayed(overlayAutoHideRunnable, OVERLAY_AUTO_HIDE_MILLIS)
         }
@@ -1149,7 +1154,7 @@ class ClockActivity : AppCompatActivity() {
         countdownOpen = false
         countdownPanel.detach()
         countdownOverlay.animate().cancel()
-        countdownOverlay.animate().alpha(0f).setDuration(160).withEndAction {
+        countdownOverlay.animate().alpha(0f).setDuration(160).endActionCompat {
             if (!isFinishing && !countdownOpen &&
                 countdownOverlay.visibility == View.VISIBLE && countdownOverlay.alpha == 0f
             ) {
@@ -1233,8 +1238,8 @@ class ClockActivity : AppCompatActivity() {
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         hidePlayerOverlay()
         hideCountdownOverlay()
-        if (badgeMode) {
-            // 抽屉开在壁纸上，关掉之后回到只显示壁纸
+        if (badgeMode || isFramebufferCasting()) {
+            // 抽屉开在壁纸上，关掉之后回到只显示壁纸/投屏画面
             badgeState = BADGE_STATE_WALLPAPER
             setBadgeClockVisible(false)
         }
@@ -1264,10 +1269,10 @@ class ClockActivity : AppCompatActivity() {
         drawerRows.firstOrNull { it.hasFocus() }?.clearFocus()
         menuDrawer.animate().cancel()
         val hideOffset = if (menuDrawer.height > 0) menuDrawer.height else menuDrawer.measuredHeight
-        drawerScrim.animate().alpha(0f).setDuration(150).withEndAction {
+        drawerScrim.animate().alpha(0f).setDuration(150).endActionCompat {
             if (!drawerOpen) drawerScrim.visibility = View.GONE
         }.start()
-        menuDrawer.animate().translationY(hideOffset.toFloat()).setDuration(150).withEndAction {
+        menuDrawer.animate().translationY(hideOffset.toFloat()).setDuration(150).endActionCompat {
             if (!drawerOpen) menuDrawer.visibility = View.GONE
         }.start()
     }
@@ -2059,9 +2064,17 @@ class ClockActivity : AppCompatActivity() {
         if (active) {
             releaseWallpaperPlayer()
             wallpaperVideoView.visibility = View.GONE
+            // 串流期间按吧唧模式轮：先把时钟收掉只留投屏画面，点一下才出时钟
+            badgeState = BADGE_STATE_WALLPAPER
+            if (!badgeMode && !isPlayerOverlayVisible()) setBadgeClockVisible(false)
             if (FramebufferVideoRenderer.isActive()) showFramebufferVideoView()
         } else {
             hideFramebufferVideoView()
+            // 串流结束回到普通模式：恢复时钟常显
+            if (!badgeMode) {
+                badgeState = BADGE_STATE_CLOCK
+                setBadgeClockVisible(true)
+            }
             startVideoWallpaper()
         }
     }

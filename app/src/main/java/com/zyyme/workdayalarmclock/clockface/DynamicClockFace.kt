@@ -18,6 +18,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.R
+import com.zyyme.workdayalarmclock.endActionCompat
 import java.util.Calendar
 
 /**
@@ -194,7 +195,7 @@ class DynamicClockFace @JvmOverloads constructor(
                     banner.animate()
                         .translationY(bannerHiddenOffset())
                         .setDuration(150L)
-                        .withEndAction { if (!bannerShown) banner.visibility = View.INVISIBLE }
+                        .endActionCompat { if (!bannerShown) banner.visibility = View.INVISIBLE }
                         .start()
                 } else {
                     banner.animate().cancel()
@@ -248,7 +249,7 @@ class DynamicClockFace @JvmOverloads constructor(
         banner.animate()
             .translationY(bannerHiddenOffset())
             .setDuration(180L)
-            .withEndAction { if (!bannerShown) banner.visibility = View.INVISIBLE }
+            .endActionCompat { if (!bannerShown) banner.visibility = View.INVISIBLE }
             .start()
     }
 
