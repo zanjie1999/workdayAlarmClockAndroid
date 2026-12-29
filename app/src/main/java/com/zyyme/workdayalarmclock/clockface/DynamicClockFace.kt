@@ -34,7 +34,7 @@ class DynamicClockFace @JvmOverloads constructor(
     companion object {
         const val OPTION_PALETTE = "palette"
         val PALETTE_NAMES = arrayOf(
-            "冰川蓝", "薰衣草紫", "樱花粉", "莓果粉", "柠檬黄", "珊瑚红", "日落橙", "森林绿", "湖水青"
+            "冰川蓝", "薰衣草紫", "樱花粉", "莓果粉", "柠檬黄", "珊瑚红", "日落橙", "森林绿", "湖水青", "液态玻璃"
         )
         private val PALETTE_ACCENTS = intArrayOf(
             0xFF50A2EC.toInt(),
@@ -45,7 +45,9 @@ class DynamicClockFace @JvmOverloads constructor(
             0xFFFF857D.toInt(),
             0xFFFFA159.toInt(),
             0xFF71DF89.toInt(),
-            0xFF33D0D9.toInt()
+            0xFF33D0D9.toInt(),
+            // 液态玻璃不使用纯色主题，占位保持索引对齐
+            0xFFFFFFFF.toInt()
         )
     }
 
@@ -280,7 +282,8 @@ class DynamicClockFace @JvmOverloads constructor(
         override fun onDraw(canvas: Canvas) {
             val shape = shape ?: return
             if (hour < 0 || minute < 0) return
-            val moving = digits.draw(canvas, shape, accentColor(), stacked, SystemClock.uptimeMillis())
+            val glass = paletteIndex == PALETTE_NAMES.lastIndex
+            val moving = digits.draw(canvas, shape, accentColor(), glass, stacked, SystemClock.uptimeMillis())
             if (moving && active && contentVisible) {
                 ViewCompat.postInvalidateOnAnimation(this)
             }

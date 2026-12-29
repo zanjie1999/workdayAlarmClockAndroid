@@ -284,6 +284,7 @@ http://设备IP:8880/abc/brightness
 参考iOS27.3删掉的待机显示时钟制作，包括时间更新动画，从 [可泺KoCleo的 工作咩MaterialYou](https://github.com/KoCleo/workdayAlarmClockAndroid-MaterialYou) 移植来的，并做了一些修改，可以在小屏时钟的上划菜单中切换时钟样式  
 <img width="1664" alt="image" src="https://github.com/user-attachments/assets/17504295-6d17-4f24-ba9d-18df6b56ecde" />  
 歌词、天气报警等提示信息将以悬浮通知的方式显示  
+另外主题色中还有低配版液态玻璃，配合壁纸效果还行  
 
 
 ### 大屏时钟模式

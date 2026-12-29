@@ -45,6 +45,12 @@ internal class DynamicDigits {
         const val DESIGN_WIDTH = 516f
         const val INNER_EDGE = ROW_CENTER - 6f
         const val OUTER_EDGE = 284f
+        // 液态玻璃内外发光晕边：30 层线性过渡
+        const val GLASS_HALO_LAYERS = 30
+        const val GLASS_HALO_OUTER = 16f
+        const val GLASS_HALO_INNER = 5f
+        const val GLASS_HALO_ALPHA_OUTER = 1f
+        const val GLASS_HALO_ALPHA_INNER = 5f
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -121,6 +127,36 @@ internal class DynamicDigits {
     private val screenBlend = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val hsv = FloatArray(3)
 
+    // 液态玻璃：白色半透明渐变填充 + 细密柔光晕边 + 边缘高光（无真实背景模糊）
+    private val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = LinearGradient(0f, -190f, 0f, 190f,
+            intArrayOf(0x99FFFFFF.toInt(), 0x4DFFFFFF, 0x24FFFFFF),
+            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val glassRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.7f
+        strokeJoin = Paint.Join.ROUND
+        shader = LinearGradient(0f, -190f, 0f, 190f,
+            intArrayOf(0xF2FFFFFF.toInt(), 0x66FFFFFF, 0xBFFFFFFF.toInt()),
+            floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val glassHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val glassTopDot = LinearGradient(-46f, 0f, 46f, 0f,
+        intArrayOf(0xB3FFFFFF.toInt(), 0x59FFFFFF, 0x80FFFFFF.toInt()), null, Shader.TileMode.CLAMP)
+    private val glassBottomDot = LinearGradient(-46f, -9f, 46f, 9f,
+        intArrayOf(0x99FFFFFF.toInt(), 0x59FFFFFF, 0x80FFFFFF.toInt()), null, Shader.TileMode.CLAMP)
+    private val glassDotRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.5f
+        color = 0xCCFFFFFF.toInt()
+    }
+
     private val roll = DynamicDigitRoll()
 
     private fun span(index: Int, progress: Float): Float {
@@ -138,7 +174,7 @@ internal class DynamicDigits {
         roll.setTime(hour, minute, now, animate)
 
     /** Returns true only while the view needs another animation frame. */
-    fun draw(canvas: Canvas, shape: DigitShape, accent: Int, stacked: Boolean, now: Long): Boolean {
+    fun draw(canvas: Canvas, shape: DigitShape, accent: Int, glass: Boolean, stacked: Boolean, now: Long): Boolean {
         val bottom = shape.bottom
         val height = bottom - shape.top
         if (height <= 0f) return false
@@ -183,32 +219,41 @@ internal class DynamicDigits {
         val hourEnd = if (stacked) hours / 2f else colon - COLON_GAP / 2f
         val minuteStart = if (stacked) -minutes / 2f else colon + COLON_GAP / 2f
         if (singleHour) {
-            single(canvas, 1, hourEnd - h2 / 2f, offset, accent)
+            single(canvas, 1, hourEnd - h2 / 2f, offset, accent, glass)
         } else {
-            pair(canvas, 0, hourEnd - hours + h1 / 2f, hourEnd - h2 / 2f, offset, stacked, dark, accent, highlight)
+            pair(canvas, 0, hourEnd - hours + h1 / 2f, hourEnd - h2 / 2f, offset, stacked, dark, accent, highlight, glass)
         }
-        pair(canvas, 2, minuteStart + m1 / 2f, minuteStart + minutes - m2 / 2f, offset, stacked, dark, accent, highlight)
+        pair(canvas, 2, minuteStart + m1 / 2f, minuteStart + minutes - m2 / 2f, offset, stacked, dark, accent, highlight, glass)
         if (!stacked) {
-            dot(canvas, colon - 3f, -87f, topDot)
-            dot(canvas, colon + 3f, 86f, bottomDot)
+            if (glass) {
+                glassDot(canvas, colon - 3f, -87f, glassTopDot)
+                glassDot(canvas, colon + 3f, 86f, glassBottomDot)
+            } else {
+                dot(canvas, colon - 3f, -87f, topDot)
+                dot(canvas, colon + 3f, 86f, bottomDot)
+            }
         }
         canvas.restore()
         return roll.isMoving(now)
     }
 
     /** 横屏 0~9 点只画小时个位，不带前导 0 */
-    private fun single(canvas: Canvas, index: Int, x: Float, offset: Float, light: Int) {
+    private fun single(canvas: Canvas, index: Int, x: Float, offset: Float, light: Int, glass: Boolean) {
         canvas.save()
         canvas.translate(x, 0f)
         canvas.clipRect(-2 * DESIGN_WIDTH, -OUTER_EDGE, 2 * DESIGN_WIDTH, OUTER_EDGE)
         column(ones, roll.slots[index], 0f, offset)
-        paint.color = light
-        canvas.drawPath(ones, paint)
+        if (glass) {
+            drawGlassPath(canvas, ones)
+        } else {
+            paint.color = light
+            canvas.drawPath(ones, paint)
+        }
         canvas.restore()
     }
 
     private fun pair(canvas: Canvas, index: Int, tensX: Float, onesX: Float, offset: Float,
-                     stacked: Boolean, dark: Int, light: Int, highlight: Int) {
+                     stacked: Boolean, dark: Int, light: Int, highlight: Int, glass: Boolean) {
         canvas.save()
         if (stacked) canvas.translate(0f, if (index == 0) -ROW_CENTER else ROW_CENTER)
         // Keep each roller inside its own row, away from the other row and lyrics.
@@ -217,6 +262,12 @@ internal class DynamicDigits {
         canvas.clipRect(-2 * DESIGN_WIDTH, top, 2 * DESIGN_WIDTH, bottom)
         column(tens, roll.slots[index], tensX, offset)
         column(ones, roll.slots[index + 1], onesX, offset)
+        if (glass) {
+            drawGlassPath(canvas, tens)
+            drawGlassPath(canvas, ones)
+            canvas.restore()
+            return
+        }
         paint.color = dark
         canvas.drawPath(tens, paint)
         paint.color = light
@@ -232,6 +283,19 @@ internal class DynamicDigits {
         canvas.restore()
     }
 
+    private fun drawGlassPath(canvas: Canvas, path: Path) {
+        // 由外到内 30 层（密度 ×10）细描边叠加，宽度与透明度线性均匀过渡
+        for (i in 0 until GLASS_HALO_LAYERS) {
+            val t = i / (GLASS_HALO_LAYERS - 1f)
+            glassHalo.strokeWidth = GLASS_HALO_OUTER + (GLASS_HALO_INNER - GLASS_HALO_OUTER) * t
+            val alpha = (GLASS_HALO_ALPHA_OUTER + (GLASS_HALO_ALPHA_INNER - GLASS_HALO_ALPHA_OUTER) * t).toInt()
+            glassHalo.color = (alpha shl 24) or 0x00FFFFFF
+            canvas.drawPath(path, glassHalo)
+        }
+        canvas.drawPath(path, glassFill)
+        canvas.drawPath(path, glassRim)
+    }
+
     private fun column(path: Path, slot: DynamicDigitRoll.Slot, x: Float, offset: Float) {
         path.rewind()
         val dy = if (slot.changed) offset else 0f
@@ -244,6 +308,24 @@ internal class DynamicDigits {
         transform.postRotate(angle - slants[number])
         transform.postTranslate(x, y)
         path.addPath(glyphs[number], transform)
+    }
+
+    private fun glassDot(canvas: Canvas, x: Float, y: Float, gradient: Shader) {
+        canvas.save()
+        canvas.translate(x, y)
+        // 与数字一致的细密晕边，圆点也有内外柔光
+        for (i in 0 until GLASS_HALO_LAYERS) {
+            val t = i / (GLASS_HALO_LAYERS - 1f)
+            glassHalo.strokeWidth = GLASS_HALO_OUTER + (GLASS_HALO_INNER - GLASS_HALO_OUTER) * t
+            val alpha = (GLASS_HALO_ALPHA_OUTER + (GLASS_HALO_ALPHA_INNER - GLASS_HALO_ALPHA_OUTER) * t).toInt()
+            glassHalo.color = (alpha shl 24) or 0x00FFFFFF
+            canvas.drawCircle(0f, 0f, 46f, glassHalo)
+        }
+        paint.shader = gradient
+        canvas.drawCircle(0f, 0f, 46f, paint)
+        paint.shader = null
+        canvas.drawCircle(0f, 0f, 46f, glassDotRim)
+        canvas.restore()
     }
 
     private fun dot(canvas: Canvas, x: Float, y: Float, gradient: Shader) {
