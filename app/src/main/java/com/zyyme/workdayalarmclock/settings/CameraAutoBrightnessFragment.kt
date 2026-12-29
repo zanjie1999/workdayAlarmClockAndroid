@@ -34,6 +34,7 @@ class CameraAutoBrightnessFragment : SettingsBaseFragment() {
 
     private lateinit var statusPref: Preference
     private lateinit var enabledPref: SwitchPreferenceCompat
+    private lateinit var deviceAdminPref: Preference
     private lateinit var faceWakePref: SwitchPreferenceCompat
     private lateinit var closeScreenPref: SwitchPreferenceCompat
     private lateinit var closeScreenLevel1Pref: SwitchPreferenceCompat
@@ -77,6 +78,12 @@ class CameraAutoBrightnessFragment : SettingsBaseFragment() {
             MeSettings.setEnabled(appContext, MeSettings.KEY_CAMERA_FACE_WAKE, checked)
             MeService.me?.setAmbientPreviewFaceWakeEnabled(checked)
             needsAmbientSync = true
+            true
+        }
+
+        deviceAdminPref = findPreference("device_admin_entry")!!
+        deviceAdminPref.setOnPreferenceClickListener {
+            (activity as? SettingsActivity)?.openDeviceAdminSettings()
             true
         }
 
@@ -209,6 +216,8 @@ class CameraAutoBrightnessFragment : SettingsBaseFragment() {
         enabledPref.isChecked = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         faceWakePref.isChecked = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_FACE_WAKE)
         closeScreenPref.isChecked = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_CLOSE_SCREEN)
+        deviceAdminPref.summary =
+            if ((activity as? SettingsActivity)?.hasDeviceAdminPermission() == true) "已授权" else "未授权"
         closeScreenLevel1Pref.isChecked = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_CLOSE_SCREEN_LEVEL_1)
         keepScreenOnPref.isChecked = MeSettings.isEnabled(appContext, MeSettings.KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON)
         wakeLevelPref.summary = MeSettings.getInt(appContext, MeSettings.KEY_CAMERA_AUTO_WAKE_LEVEL, 0).toString()

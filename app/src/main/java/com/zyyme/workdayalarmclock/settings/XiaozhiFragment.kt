@@ -169,6 +169,11 @@ class XiaozhiFragment : SettingsBaseFragment() {
             true
         }
 
+        findPreference<Preference>("accessibility_entry")?.setOnPreferenceClickListener {
+            (activity as? SettingsActivity)?.openAccessibilitySettings()
+            true
+        }
+
         // 允许拍照：需要摄像头权限
         bindTwoState(allowPhotoPref) { checked ->
             if (checked && !hasCameraPermission()) {

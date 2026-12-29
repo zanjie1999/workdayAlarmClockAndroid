@@ -345,10 +345,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (MeSettings.zyymetip(this,"main")) {
                 listOf(
-                    "点击 右上角箭头 显示菜单",
+                    "点击 右上角箭头 显示菜单 设置在里面",
                     "点击 左上角IP地址 显示Web后台二维码",
                     "Web后台 有更多详细设置",
                     "点击 顶部空白区域 进入时钟模式",
+                    "长按 顶部空白区域 打开应用列表",
                     "更多操作请看 使用教程"
                 ).forEach { msg ->
                     repeat(2) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
