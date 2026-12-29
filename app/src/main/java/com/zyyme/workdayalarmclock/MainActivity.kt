@@ -372,11 +372,11 @@ class MainActivity : AppCompatActivity() {
         popupMenu.menu.add(Menu.NONE, MENU_EXIT, 0, "退出${getString(R.string.app_name)}")
         popupMenu.menu.add(Menu.NONE, MENU_CHECK_UPDATE, 1, "立即更新")
         popupMenu.menu.add(Menu.NONE, OPEN_HELP, 2, "使用教程")
-        popupMenu.menu.add(Menu.NONE, OPEN_WEB, 3, "打开Web控制台")
-        popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 4, "打开小屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_DESK, 5, "打开大屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 6, "打开应用列表")
-        popupMenu.menu.add(Menu.NONE, OPEN_PLAYLIST, 7, "打开播放列表")
+        popupMenu.menu.add(Menu.NONE, OPEN_WEB, 3, "Web控制台")
+        popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 4, "小屏时钟")
+        popupMenu.menu.add(Menu.NONE, OPEN_DESK, 5, "大屏时钟")
+        popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 6, "应用列表")
+        popupMenu.menu.add(Menu.NONE, OPEN_PLAYLIST, 7, "播放列表")
         popupMenu.menu.add(Menu.NONE, MENU_SETTINGS, 8, "设置")
 
         popupMenu.setOnMenuItemClickListener { menuItem ->
