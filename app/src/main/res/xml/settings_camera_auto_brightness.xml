@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="状态">
+        <Preference
+            android:key="camera_ambient_status"
+            android:persistent="false"
+            android:selectable="false"
+            android:title="" />
+    </PreferenceCategory>
+
+    <SwitchPreferenceCompat
+        android:key="camera_auto_brightness"
+        android:title="启用摄像头自动亮度" />
+    <SwitchPreferenceCompat
+        android:key="camera_face_wake"
+        android:title="识别到人脸亮屏/无人脸熄屏" />
+
+    <PreferenceCategory android:title="亮度档位的系统亮度（0-255）">
+        <SeekBarPreference
+            android:defaultValue="8"
+            android:key="camera_brightness_1"
+            android:title="档位1（很暗）"
+            android:max="255"
+            app:min="0"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+        <SeekBarPreference
+            android:defaultValue="32"
+            android:key="camera_brightness_2"
+            android:title="档位2（较暗）"
+            android:max="255"
+            app:min="0"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+        <SeekBarPreference
+            android:defaultValue="96"
+            android:key="camera_brightness_3"
+            android:title="档位3（中亮）"
+            android:max="255"
+            app:min="0"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+        <SeekBarPreference
+            android:defaultValue="255"
+            android:key="camera_brightness_4"
+            android:title="档位4（高亮）"
+            android:max="255"
+            app:min="0"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="自动亮屏">
+        <EditTextPreference
+            android:defaultValue="0"
+            android:key="camera_auto_wake_level"
+            android:title="自动亮屏档位 (0-4，0不开)" />
+        <EditTextPreference
+            android:defaultValue="0"
+            android:key="camera_brightness_interval"
+            android:title="检测间隔（分钟，可小数，0连续）" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="自动熄屏（需要设备管理员权限）">
+        <Preference
+            android:key="device_admin_entry"
+            android:persistent="false"
+            android:title="授权熄屏权限" />
+        <SwitchPreferenceCompat
+            android:key="camera_close_screen"
+            android:title="档位0关闭屏幕（关闭时设置亮度0）" />
+        <SwitchPreferenceCompat
+            android:key="camera_close_screen_level_1"
+            android:title="档位1关闭屏幕（关闭时设置上面的亮度）" />
+        <SwitchPreferenceCompat
+            android:key="camera_close_screen_keep_screen_on"
+            android:title="保持亮屏时仍关闭屏幕" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:key="light_sensor_category"
+        android:title="环境光传感器控制">
+        <EditTextPreference
+            android:key="light_sensor_wake_lux"
+            android:title="环境光传感器亮屏lux" />
+        <EditTextPreference
+            android:key="light_sensor_close_lux"
+            android:summary="如同时开启了摄像头自动亮度，熄屏时会用摄像头复核"
+            android:title="环境光传感器熄屏lux" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="定时">
+        <Preference
+            android:key="screen_timer_on_entry"
+            android:persistent="false"
+            android:title="定时亮屏" />
+        <Preference
+            android:key="screen_timer_off_entry"
+            android:persistent="false"
+            android:title="定时熄屏" />
+    </PreferenceCategory>
+</PreferenceScreen>

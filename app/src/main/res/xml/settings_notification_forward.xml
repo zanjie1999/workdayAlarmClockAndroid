@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <EditTextPreference
+        android:key="notification_forward_url"
+        android:summary="通知内容会拼在最后，或替换{app}{pkg}{title}{msg}的tag"
+        android:title="转发推送URL" />
+    <SwitchPreferenceCompat
+        android:key="notification_forward_screen_off_only"
+        android:title="亮屏时不推送" />
+
+    <PreferenceCategory
+        android:key="notification_blacklist_category"
+        android:title="应用黑名单（勾选后不推送）" />
+</PreferenceScreen>

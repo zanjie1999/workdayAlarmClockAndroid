@@ -171,7 +171,7 @@ object MeSettings {
     const val DEFAULT_XIAOZHI_OTA_URL = "https://api.tenclass.net/xiaozhi/ota/"
     const val DEFAULT_XIAOZHI_WS_URL = "wss://api.tenclass.net/xiaozhi/v1/"
     const val DEFAULT_XIAOZHI_MODE = "auto"
-    const val DEFAULT_XIAOZHI_SILENCE_TIMEOUT = 8
+    const val DEFAULT_XIAOZHI_SILENCE_TIMEOUT = 4
 
 
     // 每次增加设置项目，都需要维护下面这几个类型KEYS

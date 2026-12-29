@@ -61,7 +61,24 @@ object MeUpdater {
     private const val SILENT_INSTALL_TMP_PATH = "/data/local/tmp/workdayalarmclock_update.apk"
     private const val APP_MAIN_ACTIVITY = "com.zyyme.workdayalarmclock/.MainActivity"
 
-    private data class ReleaseInfo(val version: String, val apkUrl: String, val apkName: String)
+    /**
+     * [size]/[sha256] 来自 GitHub release asset 的 size/digest 字段，
+     * 只有接口里有资产信息时才有，用来校验本地已下载的安装包
+     */
+    private data class ReleaseInfo(
+        val version: String,
+        val apkUrl: String,
+        val apkName: String,
+        val size: Long = -1L,
+        val sha256: String? = null
+    )
+
+    private data class PickedAsset(
+        val url: String,
+        val name: String,
+        val size: Long,
+        val sha256: String?
+    )
 
     // 常见 su 路径，存在即认为可能已 root（文件检测不弹框）
     private val SU_PATHS = arrayOf(
@@ -265,7 +282,12 @@ object MeUpdater {
         }
         log("插件包 ${info.apkName}")
         val apk = download(context, info) ?: return
-        log("插件下载完成 ${apk.absolutePath}")
+        log("插件安装包就绪 ${apk.absolutePath}")
+        // 有 root 就静默安装并拉起主界面，root 不可用或失败再走普通安装器
+        if (requestRootPermission()) {
+            if (silentInstallAndRestart(apk)) return
+            log("root 静默安装失败，改用普通安装")
+        }
         install(context, apk, forPlugin = true)
     }
 
@@ -286,7 +308,13 @@ object MeUpdater {
                 val name = asset.optString("name")
                 val url = asset.optString("browser_download_url")
                 if (!name.endsWith(".apk", ignoreCase = true) || url.isEmpty()) continue
-                return ReleaseInfo(PLUGIN_RELEASE_TAG, url, name)
+                return ReleaseInfo(
+                    PLUGIN_RELEASE_TAG,
+                    url,
+                    name,
+                    asset.optLong("size", -1L),
+                    parseSha256(asset.optString("digest"))
+                )
             }
         }
         return ReleaseInfo(
@@ -340,7 +368,7 @@ object MeUpdater {
             return
         }
         val apk = download(context, info) ?: return
-        log("下载完成 ${apk.absolutePath}")
+        log("安装包就绪 ${apk.absolutePath}")
         if (silent) {
             silentInstallAndRestart(apk)
         } else {
@@ -403,27 +431,43 @@ object MeUpdater {
             .removePrefix("v")
         val assets = obj.optJSONArray("assets")
         val picked = if (assets == null) null else pickAsset(assets)
-        val apkName = picked?.second ?: "app-${apkFlavor()}-release.apk"
-        val apkUrl = picked?.first
+        val apkName = picked?.name ?: "app-${apkFlavor()}-release.apk"
+        val apkUrl = picked?.url
             ?: "https://github.com/$REPO/releases/download/$version/$apkName"
-        return ReleaseInfo(version, apkUrl, apkName)
+        return ReleaseInfo(version, apkUrl, apkName, picked?.size ?: -1L, picked?.sha256)
     }
 
     /**
      * 按设备架构挑对应的apk x86/x86_64用x86，arm32用arm7，其他(arm64等)用full
      */
-    private fun pickAsset(assets: JSONArray): Pair<String, String>? {
+    private fun pickAsset(assets: JSONArray): PickedAsset? {
         val flavor = apkFlavor()
-        var fallback: Pair<String, String>? = null
+        var fallback: PickedAsset? = null
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name")
             val url = asset.optString("browser_download_url")
             if (!name.endsWith(".apk") || url.isEmpty()) continue
-            if (name.contains("-${flavor}-")) return url to name
-            if (fallback == null) fallback = url to name
+            val picked = PickedAsset(
+                url,
+                name,
+                asset.optLong("size", -1L),
+                parseSha256(asset.optString("digest"))
+            )
+            if (name.contains("-${flavor}-")) return picked
+            if (fallback == null) fallback = picked
         }
         return fallback
+    }
+
+    /** GitHub release asset 的 digest，形如 "sha256:xxxx"；没有或格式不对返回 null */
+    private fun parseSha256(digest: String?): String? {
+        val text = digest?.trim().orEmpty()
+        if (!text.startsWith("sha256:", ignoreCase = true)) return null
+        val hex = text.substring("sha256:".length).trim()
+        if (hex.length != 64) return null
+        if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return hex.lowercase(Locale.US)
     }
 
     private fun apkFlavor(): String {
@@ -446,8 +490,16 @@ object MeUpdater {
     private fun download(context: Context, info: ReleaseInfo): File? {
         val dir = updateDir(context)
         val file = File(dir, info.apkName)
-        if (file.exists() && !file.delete()) {
-            log("删除旧安装包失败 ${file.absolutePath}")
+        // 目标目录里已有这个安装包且校验通过（sha256 优先，没有就比大小）：不用重新下载
+        if (file.exists() && verifyApk(file, info)) {
+            log("已存在校验通过的安装包 ${file.name}，跳过下载")
+            return file
+        }
+        if (file.exists()) {
+            log("已有安装包未通过校验，重新下载 ${file.name}")
+            if (!file.delete()) {
+                log("删除旧安装包失败 ${file.absolutePath}")
+            }
         }
         val urls = ArrayList<String>(2)
         // 已经是加速地址或非github地址就不要重复加前缀
@@ -458,13 +510,56 @@ object MeUpdater {
         urls.forEach { url ->
             log("开始下载${if (url.startsWith(ACCELERATE_PREFIX)) "（加速）" else "（直连）"} $url")
             try {
-                if (downloadTo(url, file)) return file
+                if (downloadTo(url, file)) {
+                    if (!hasVerificationInfo(info) || verifyApk(file, info)) return file
+                    log("下载完成但安装包校验失败，删除后重试")
+                    file.delete()
+                }
             } catch (e: Exception) {
                 log("下载出错：${e.message}")
             }
         }
         log("下载失败，请稍后再试")
         return null
+    }
+
+    /** 有没有可以用来校验安装包的信息；接口没给 size 和 digest 时只能信下载结果 */
+    private fun hasVerificationInfo(info: ReleaseInfo): Boolean =
+        info.sha256 != null || info.size > 0
+
+    /** 校验本地安装包：有 sha256 比 sha256，否则比文件大小，都没信息算不通过 */
+    private fun verifyApk(file: File, info: ReleaseInfo): Boolean {
+        if (!file.exists()) return false
+        val expectedSha = info.sha256
+        if (expectedSha != null) {
+            return sha256Hex(file) == expectedSha
+        }
+        if (info.size > 0) {
+            return file.length() == info.size
+        }
+        return false
+    }
+
+    private fun sha256Hex(file: File): String? = try {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val bytes = digest.digest()
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val value = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[value ushr 4])
+            sb.append("0123456789abcdef"[value and 0x0F])
+        }
+        sb.toString()
+    } catch (_: Exception) {
+        null
     }
 
     private fun downloadTo(urlStr: String, file: File): Boolean {

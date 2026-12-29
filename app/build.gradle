@@ -30,6 +30,8 @@ android {
             zipAlignEnabled true
             minifyEnabled false
             shrinkResources false
+            // 只有 debug 包加了 preference 后方法数超过 64K，单独开 multidex（release 有 R8 压缩）
+            multiDexEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -114,6 +116,10 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.3.0'
     implementation 'com.google.android.material:material:1.4.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.4'
+    // 设置页（Preference 子页面）
+    implementation 'androidx.preference:preference:1.2.0'
+    // debug 包开 multidex 时需要（Android 4.x 靠它加载第二个 dex）
+    debugImplementation 'androidx.multidex:multidex:2.0.1'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.3'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'

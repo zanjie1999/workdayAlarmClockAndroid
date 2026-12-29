@@ -122,6 +122,11 @@
         </activity>
 
         <activity
+            android:name=".settings.SettingsActivity"
+            android:exported="false"
+            android:label="设置" />
+
+        <activity
             android:name=".PlayListActivity"
             android:exported="false"
             android:label="咩播放列表"

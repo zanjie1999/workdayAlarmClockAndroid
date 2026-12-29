@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <SwitchPreferenceCompat
+        android:key="xiaozhi"
+        android:summary="双击确认键开始对话，大屏时钟点中间空白处，小屏双击时间；说话中再点一次可打断"
+        android:title="启用小智AI" />
+
+    <PreferenceCategory android:title="连接官方服务器">
+        <Preference
+            android:key="xiaozhi_activation"
+            android:persistent="false"
+            android:title="激活状态" />
+        <EditTextPreference
+            android:key="xiaozhi_device_mac"
+            android:title="设备MAC（唯一标识，默认随机）" />
+        <Preference
+            android:key="xiaozhi_random_mac"
+            android:persistent="false"
+            android:title="随机生成一个" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="个性化">
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_smart_toggle"
+            android:summary="待机时开始，聆听时结束，说话时打断"
+            android:title="触发智能启停" />
+        <EditTextPreference
+            android:defaultValue="4"
+            android:key="xiaozhi_silence_timeout"
+            android:title="静默结束超时（秒）" />
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="xiaozhi_auto_continue"
+            android:title="连续对话" />
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="xiaozhi_pause_media"
+            android:title="对话时暂停音乐" />
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_allow_photo"
+            android:title="允许拍照" />
+        <Preference
+            android:key="accessibility_entry"
+            android:persistent="false"
+            android:summary="授权后AI可以点击屏幕上的内容"
+            android:title="辅助功能设置" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="麦克风">
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_mic_denoise"
+            android:title="麦克风降噪" />
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="xiaozhi_auto_gain"
+            android:title="自动增益" />
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_talk_interrupt"
+            android:summary="播报时直接开口就能打断，依赖麦克风降噪的回声消除"
+            android:title="说话打断" />
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_ai_denoise"
+            android:summary="需先安装「工作咩闹钟语音唤醒插件」"
+            android:title="AI降噪" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="语音唤醒">
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_voicewake"
+            android:summary="需先安装「工作咩闹钟语音唤醒插件」"
+            android:title="语音唤醒" />
+        <SwitchPreferenceCompat
+            android:key="xiaozhi_wake_denoise"
+            android:title="待机监听唤醒时麦克风降噪" />
+        <EditTextPreference
+            android:key="xiaozhi_wake_keywords"
+            android:summary="一行一个，sherpa 拼音 token 格式，@ 后面是显示名"
+            android:title="唤醒词" />
+        <SeekBarPreference
+            android:key="xiaozhi_wake_sensitivity"
+            android:persistent="false"
+            android:title="唤醒灵敏度"
+            android:max="100"
+            app:min="0"
+            app:showSeekBarValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="连接自建服务器">
+        <EditTextPreference
+            android:key="xiaozhi_ws_url"
+            android:title="WebSocket地址" />
+        <EditTextPreference
+            android:key="xiaozhi_token"
+            android:title="Token" />
+    </PreferenceCategory>
+</PreferenceScreen>

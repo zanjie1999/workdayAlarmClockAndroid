@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <SwitchPreferenceCompat
+        android:key="womic_mic"
+        android:summary="开启后用WoMic官方的电脑客户端Wi-Fi模式连接左上角IP"
+        android:title="启用WoMic麦克风" />
+    <SwitchPreferenceCompat
+        android:key="womic_bluetooth"
+        android:title="蓝牙连接服务" />
+    <SwitchPreferenceCompat
+        android:key="womic_mic_denoise"
+        android:title="麦克风降噪" />
+    <SwitchPreferenceCompat
+        android:key="womic_mic_auto_gain"
+        android:title="自动增益" />
+    <SwitchPreferenceCompat
+        android:key="womic_mic_ai_denoise"
+        android:summary="需先安装「工作咩闹钟语音唤醒插件」"
+        android:title="AI降噪" />
+</PreferenceScreen>

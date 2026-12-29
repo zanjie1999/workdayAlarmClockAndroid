@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <PreferenceCategory android:title="工作咩闹钟">
+        <Preference
+            android:key="tutorial_entry"
+            android:persistent="false"
+            android:summary="更多设置请访问Web后台"
+            android:title="查看使用教程" />
+        <SwitchPreferenceCompat
+            android:key="disable"
+            android:title="开机不启动" />
+        <SwitchPreferenceCompat
+            android:key="home_launcher_entry"
+            android:persistent="false"
+            android:title="作为桌面" />
+        <SwitchPreferenceCompat
+            android:key="no_screen"
+            android:title="无屏设备模式" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="时钟设置">
+        <SwitchPreferenceCompat
+            android:key="clock"
+            android:title="时钟模式" />
+        <SwitchPreferenceCompat
+            android:key="desk_clock"
+            android:title="使用大屏时钟" />
+        <SwitchPreferenceCompat
+            android:key="auto_back_clock"
+            android:title="自动回到时钟" />
+        <SwitchPreferenceCompat
+            android:key="landscape"
+            android:title="锁定横屏" />
+        <SwitchPreferenceCompat
+            android:key="vertical"
+            android:title="强制竖屏布局" />
+        <SwitchPreferenceCompat
+            android:key="round"
+            android:title="强制圆屏布局" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="功能设置">
+        <Preference
+            android:key="key_binding_entry"
+            android:persistent="false"
+            android:title="按键绑定" />
+        <Preference
+            android:key="notification_forward_entry"
+            android:persistent="false"
+            android:title="通知转发" />
+        <EditTextPreference
+            android:key="todo_url"
+            android:title="待办接口URL" />
+        <Preference
+            android:key="camera_auto_brightness_entry"
+            android:persistent="false"
+            android:title="摄像头自动亮度" />
+        <Preference
+            android:key="xiaozhi_entry"
+            android:persistent="false"
+            android:title="小智AI" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="音视频串流">
+        <SwitchPreferenceCompat
+            android:key="computer_speaker"
+            android:title="作为电脑音箱/显示器" />
+        <Preference
+            android:key="womic_entry"
+            android:persistent="false"
+            android:title="WoMic麦克风" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="摄像头">
+        <SwitchPreferenceCompat
+            android:key="camera_server"
+            android:title="IP摄像头" />
+        <EditTextPreference
+            android:key="camera_password"
+            android:title="访问密码" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="系统设置">
+        <Preference
+            android:key="device_admin_entry"
+            android:persistent="false"
+            android:title="授权熄屏权限" />
+        <Preference
+            android:key="accessibility_entry"
+            android:persistent="false"
+            android:title="辅助功能设置" />
+        <SwitchPreferenceCompat
+            android:key="ap"
+            android:title="开机开热点(辅助功能)" />
+        <Preference
+            android:key="developer_options_entry"
+            android:persistent="false"
+            android:title="打开开发者选项" />
+    </PreferenceCategory>
+</PreferenceScreen>

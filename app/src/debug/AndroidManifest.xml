@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.zyyme.workdayalarmclock">
+
+    <!-- 仅 debug 包启用 multidex：4.x 老设备需要 MultiDexApplication 才能加载第二个 dex -->
+    <application android:name="androidx.multidex.MultiDexApplication" />
+
+</manifest>
