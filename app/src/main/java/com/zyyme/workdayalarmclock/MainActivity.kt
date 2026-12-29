@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
 
         // 检测到 su 文件就申请一次 root 授权（授权成功才会自动静默更新）
         // 授权成功就不打扰，只有被拒绝（su 返回非 0 或超时）时才提示
-        if (MeUpdater.hasSuBinary()) {
+        if (MeSettings.zyymetip && MeUpdater.hasSuBinary()) {
             Thread {
                 if (!MeUpdater.requestRootPermission()) {
                     runOnUiThread {
