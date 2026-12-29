@@ -33,12 +33,19 @@ class DynamicClockFace @JvmOverloads constructor(
 
     companion object {
         const val OPTION_PALETTE = "palette"
-        val PALETTE_NAMES = arrayOf("冰川蓝", "森林绿", "日落橙", "薰衣草紫")
+        val PALETTE_NAMES = arrayOf(
+            "冰川蓝", "薰衣草紫", "樱花粉", "莓果粉", "柠檬黄", "珊瑚红", "日落橙", "森林绿", "湖水青"
+        )
         private val PALETTE_ACCENTS = intArrayOf(
-            0xFF65A0E6.toInt(),
-            0xFFC0D7A4.toInt(),
-            0xFFFFA262.toInt(),
-            0xFFBA99FF.toInt()
+            0xFF50A2EC.toInt(),
+            0xFFAB8FFE.toInt(),
+            0xFFFF7093.toInt(),
+            0xFFDF69B5.toInt(),
+            0xFFFEDA4E.toInt(),
+            0xFFFF857D.toInt(),
+            0xFFFFA159.toInt(),
+            0xFF71DF89.toInt(),
+            0xFF33D0D9.toInt()
         )
     }
 

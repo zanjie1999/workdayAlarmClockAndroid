@@ -115,9 +115,9 @@ internal class DynamicDigits {
     }
 
     private val topDot = LinearGradient(-46f, 0f, 46f, 0f,
-        intArrayOf(0xFFC7C7C9.toInt(), 0xFFBFBFC1.toInt(), 0xFFC4D9F0.toInt()), null, Shader.TileMode.CLAMP)
+        intArrayOf(0xB3C7C7C9.toInt(), 0xB3BFBFC1.toInt(), 0xB3C4D9F0.toInt()), null, Shader.TileMode.CLAMP)
     private val bottomDot = LinearGradient(-46f, -9f, 46f, 9f,
-        intArrayOf(0xFFD5E7FC.toInt(), 0xFFCBCBCF.toInt(), 0xFFC7D8ED.toInt()), null, Shader.TileMode.CLAMP)
+        intArrayOf(0xB3D5E7FC.toInt(), 0xB3CBCBCF.toInt(), 0xB3C7D8ED.toInt()), null, Shader.TileMode.CLAMP)
     private val screenBlend = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val hsv = FloatArray(3)
 

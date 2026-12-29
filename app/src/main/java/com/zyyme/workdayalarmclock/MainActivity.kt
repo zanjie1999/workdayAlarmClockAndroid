@@ -99,6 +99,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playButton: ImageView
     private lateinit var qrOverlay: FrameLayout
     private lateinit var mainQrView: PlaylistEmptyView
+    private var toolbarTouchX = 0f
     private var toolbarTouchY = 0f
     private var settingsPopupMenu: PopupMenu? = null
     private var openAmbientDialogAfterPermission = false
@@ -360,14 +361,18 @@ class MainActivity : AppCompatActivity() {
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         toolbar.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_DOWN) {
+                toolbarTouchX = event.x
                 toolbarTouchY = event.y
             }
             false
         }
         toolbar.setOnClickListener {
+            val touchedX = toolbarTouchX
             val touchedY = toolbarTouchY
+            toolbarTouchX = 0f
             toolbarTouchY = 0f
-            if (touchedY >= toolbar.height / 2f) {
+            // 只有左下角 IP 地址那一块显示二维码，其余区域都打开时钟
+            if (touchedY >= toolbar.height / 2f && touchedX <= qrZoneRight(toolbar)) {
                 mainQrView.setQrVisible(true)
                 qrOverlay.visibility = View.VISIBLE
             } else {
@@ -2137,6 +2142,21 @@ class MainActivity : AppCompatActivity() {
 //        Toast.makeText(this, "${this.getString(R.string.app_name)} 在后台运行", Toast.LENGTH_SHORT).show()
         me = null
         super.onDestroy()
+    }
+
+    /** 顶栏左下角 IP 地址（subtitle）区域的右边界，只有这块点击才显示二维码 */
+    private fun qrZoneRight(toolbar: Toolbar): Float {
+        val subtitle = toolbar.subtitle?.toString().orEmpty()
+        if (subtitle.isNotEmpty()) {
+            for (i in 0 until toolbar.childCount) {
+                val child = toolbar.getChildAt(i)
+                if (child is TextView && child.visibility == View.VISIBLE &&
+                    child.text?.toString() == subtitle) {
+                    return child.right + 16 * resources.displayMetrics.density
+                }
+            }
+        }
+        return toolbar.width / 2f
     }
 
     override fun onBackPressed() {

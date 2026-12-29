@@ -381,11 +381,13 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:layout_marginVertical="3dp"
                 android:background="@android:color/transparent"
                 android:contentDescription="上一首"
                 android:padding="10dp"
                 android:paddingTop="0dp"
-                android:paddingBottom="20dp"
+                android:paddingBottom="14dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/icon_previous" />
 
@@ -394,11 +396,13 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:layout_marginVertical="3dp"
                 android:background="@android:color/transparent"
                 android:contentDescription="播放暂停"
                 android:padding="10dp"
                 android:paddingTop="0dp"
-                android:paddingBottom="20dp"
+                android:paddingBottom="14dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/icon_play_pause" />
 
@@ -407,11 +411,13 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:layout_marginVertical="3dp"
                 android:background="@android:color/transparent"
                 android:contentDescription="下一首"
                 android:padding="10dp"
                 android:paddingTop="0dp"
-                android:paddingBottom="20dp"
+                android:paddingBottom="14dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/icon_next" />
 
@@ -420,11 +426,13 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
+                android:layout_marginHorizontal="2dp"
+                android:layout_marginVertical="3dp"
                 android:background="@android:color/transparent"
                 android:contentDescription="停止"
                 android:padding="10dp"
                 android:paddingTop="0dp"
-                android:paddingBottom="20dp"
+                android:paddingBottom="14dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/icon_stop" />
         </LinearLayout>
