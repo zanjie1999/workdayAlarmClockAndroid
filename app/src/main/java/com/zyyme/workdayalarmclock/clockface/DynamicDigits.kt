@@ -54,7 +54,7 @@ internal class DynamicDigits {
         const val GLASS_HALO_ALPHA_OUTER = 1f
         const val GLASS_HALO_ALPHA_INNER = 5f
         // 玻璃字形预渲染位图：1 设计单位 = 1 像素，四周留出晕边余量
-        const val GLASS_BAKE_SCALE = 2f
+        const val GLASS_BAKE_SCALE = 1.5f
         const val GLASS_PAD = 20f
         const val GLASS_DOT_RADIUS = 46f
     }
