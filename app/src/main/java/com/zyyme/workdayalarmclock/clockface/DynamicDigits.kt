@@ -1,5 +1,6 @@
 package com.zyyme.workdayalarmclock.clockface
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -11,6 +12,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import android.os.Build
 import androidx.core.graphics.PathParser
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /** 灵动数字绘制区域的几何约束（圆屏按圆计算可用宽度） */
@@ -51,6 +53,10 @@ internal class DynamicDigits {
         const val GLASS_HALO_INNER = 5f
         const val GLASS_HALO_ALPHA_OUTER = 1f
         const val GLASS_HALO_ALPHA_INNER = 5f
+        // 玻璃字形预渲染位图：1 设计单位 = 1 像素，四周留出晕边余量
+        const val GLASS_BAKE_SCALE = 2f
+        const val GLASS_PAD = 20f
+        const val GLASS_DOT_RADIUS = 46f
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -156,6 +162,12 @@ internal class DynamicDigits {
         strokeWidth = 0.5f
         color = 0xCCFFFFFF.toInt()
     }
+    // 玻璃效果首次使用时烘焙成位图，之后每帧只做位图叠加
+    private val glyphBitmaps = arrayOfNulls<Bitmap>(10)
+    private val dotBitmaps = arrayOfNulls<Bitmap>(2)
+    private var glassCacheReady = false
+    private val glassMatrix = Matrix()
+    private val glassBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val roll = DynamicDigitRoll()
 
@@ -218,6 +230,7 @@ internal class DynamicDigits {
         val colon = (hours - minutes) / 2f
         val hourEnd = if (stacked) hours / 2f else colon - COLON_GAP / 2f
         val minuteStart = if (stacked) -minutes / 2f else colon + COLON_GAP / 2f
+        if (glass) ensureGlassCache()
         if (singleHour) {
             single(canvas, 1, hourEnd - h2 / 2f, offset, accent, glass)
         } else {
@@ -226,8 +239,8 @@ internal class DynamicDigits {
         pair(canvas, 2, minuteStart + m1 / 2f, minuteStart + minutes - m2 / 2f, offset, stacked, dark, accent, highlight, glass)
         if (!stacked) {
             if (glass) {
-                glassDot(canvas, colon - 3f, -87f, glassTopDot)
-                glassDot(canvas, colon + 3f, 86f, glassBottomDot)
+                drawGlassDotBitmap(canvas, colon - 3f, -87f, 0)
+                drawGlassDotBitmap(canvas, colon + 3f, 86f, 1)
             } else {
                 dot(canvas, colon - 3f, -87f, topDot)
                 dot(canvas, colon + 3f, 86f, bottomDot)
@@ -242,10 +255,10 @@ internal class DynamicDigits {
         canvas.save()
         canvas.translate(x, 0f)
         canvas.clipRect(-2 * DESIGN_WIDTH, -OUTER_EDGE, 2 * DESIGN_WIDTH, OUTER_EDGE)
-        column(ones, roll.slots[index], 0f, offset)
         if (glass) {
-            drawGlassPath(canvas, ones)
+            drawGlassColumn(canvas, index, 0f, offset)
         } else {
+            column(ones, roll.slots[index], 0f, offset)
             paint.color = light
             canvas.drawPath(ones, paint)
         }
@@ -260,14 +273,14 @@ internal class DynamicDigits {
         val top = if (stacked && index == 2) -INNER_EDGE else -OUTER_EDGE
         val bottom = if (stacked && index == 0) INNER_EDGE else OUTER_EDGE
         canvas.clipRect(-2 * DESIGN_WIDTH, top, 2 * DESIGN_WIDTH, bottom)
-        column(tens, roll.slots[index], tensX, offset)
-        column(ones, roll.slots[index + 1], onesX, offset)
         if (glass) {
-            drawGlassPath(canvas, tens)
-            drawGlassPath(canvas, ones)
+            drawGlassColumn(canvas, index, tensX, offset)
+            drawGlassColumn(canvas, index + 1, onesX, offset)
             canvas.restore()
             return
         }
+        column(tens, roll.slots[index], tensX, offset)
+        column(ones, roll.slots[index + 1], onesX, offset)
         paint.color = dark
         canvas.drawPath(tens, paint)
         paint.color = light
@@ -310,22 +323,82 @@ internal class DynamicDigits {
         path.addPath(glyphs[number], transform)
     }
 
-    private fun glassDot(canvas: Canvas, x: Float, y: Float, gradient: Shader) {
-        canvas.save()
-        canvas.translate(x, y)
-        // 与数字一致的细密晕边，圆点也有内外柔光
+    private fun ensureGlassCache() {
+        if (glassCacheReady) return
+        glassCacheReady = true
+        val s = GLASS_BAKE_SCALE
+        val scratch = Matrix()
+        for (number in 0..9) {
+            val w = widths[number]
+            val bitmap = Bitmap.createBitmap(
+                ceil((w + GLASS_PAD * 2) * s).toInt(),
+                ceil((380f + GLASS_PAD * 2) * s).toInt(),
+                Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.scale(s, s)
+            canvas.translate(GLASS_PAD + w / 2f, GLASS_PAD + 190f)
+            scratch.setTranslate(-w / 2f, -190f)
+            val path = Path().apply {
+                fillType = Path.FillType.EVEN_ODD
+                addPath(glyphs[number], scratch)
+            }
+            drawGlassPath(canvas, path)
+            glyphBitmaps[number] = bitmap
+        }
+        val d = GLASS_DOT_RADIUS
+        val size = ceil((d * 2 + GLASS_PAD * 2) * s).toInt()
+        val gradients = arrayOf(glassTopDot, glassBottomDot)
+        for (i in gradients.indices) {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.scale(s, s)
+            canvas.translate(GLASS_PAD + d, GLASS_PAD + d)
+            drawGlassDot(canvas, gradients[i])
+            dotBitmaps[i] = bitmap
+        }
+    }
+
+    /** 单个数字柱：滚动时的旧数字和新数字各自独立叠加上去 */
+    private fun drawGlassColumn(canvas: Canvas, index: Int, x: Float, offset: Float) {
+        val slot = roll.slots[index]
+        val dy = if (slot.changed) offset else 0f
+        if (dy > 0f) drawGlassGlyph(canvas, slot.previous, slot.previousAngle, x, dy - DynamicDigitRoll.TRAVEL)
+        drawGlassGlyph(canvas, slot.number, slot.angle, x, dy)
+    }
+
+    private fun drawGlassGlyph(canvas: Canvas, number: Int, angle: Float, x: Float, y: Float) {
+        val bitmap = glyphBitmaps[number] ?: return
+        val s = GLASS_BAKE_SCALE
+        glassMatrix.setTranslate(-(GLASS_PAD + widths[number] / 2f) * s, -(GLASS_PAD + 190f) * s)
+        glassMatrix.postScale(1f / s, 1f / s)
+        glassMatrix.postRotate(angle - slants[number])
+        glassMatrix.postTranslate(x, y)
+        canvas.drawBitmap(bitmap, glassMatrix, glassBitmapPaint)
+    }
+
+    private fun drawGlassDotBitmap(canvas: Canvas, x: Float, y: Float, which: Int) {
+        val bitmap = dotBitmaps[which] ?: return
+        val s = GLASS_BAKE_SCALE
+        val center = (GLASS_PAD + GLASS_DOT_RADIUS) * s
+        glassMatrix.setTranslate(-center, -center)
+        glassMatrix.postScale(1f / s, 1f / s)
+        glassMatrix.postTranslate(x, y)
+        canvas.drawBitmap(bitmap, glassMatrix, glassBitmapPaint)
+    }
+
+    private fun drawGlassDot(canvas: Canvas, gradient: Shader) {
+        // 与数字一致的细密晕边，圆点也有内外柔光（仅在烘焙位图时调用）
         for (i in 0 until GLASS_HALO_LAYERS) {
             val t = i / (GLASS_HALO_LAYERS - 1f)
             glassHalo.strokeWidth = GLASS_HALO_OUTER + (GLASS_HALO_INNER - GLASS_HALO_OUTER) * t
             val alpha = (GLASS_HALO_ALPHA_OUTER + (GLASS_HALO_ALPHA_INNER - GLASS_HALO_ALPHA_OUTER) * t).toInt()
             glassHalo.color = (alpha shl 24) or 0x00FFFFFF
-            canvas.drawCircle(0f, 0f, 46f, glassHalo)
+            canvas.drawCircle(0f, 0f, GLASS_DOT_RADIUS, glassHalo)
         }
         paint.shader = gradient
-        canvas.drawCircle(0f, 0f, 46f, paint)
+        canvas.drawCircle(0f, 0f, GLASS_DOT_RADIUS, paint)
         paint.shader = null
-        canvas.drawCircle(0f, 0f, 46f, glassDotRim)
-        canvas.restore()
+        canvas.drawCircle(0f, 0f, GLASS_DOT_RADIUS, glassDotRim)
     }
 
     private fun dot(canvas: Canvas, x: Float, y: Float, gradient: Shader) {
