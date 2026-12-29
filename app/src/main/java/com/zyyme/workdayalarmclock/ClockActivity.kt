@@ -1725,7 +1725,7 @@ class ClockActivity : AppCompatActivity() {
     private fun isMp4Wallpaper(source: Uri): Boolean {
         if (contentResolver.getType(source).equals("video/mp4", ignoreCase = true)) return true
         val displayName = try {
-            contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null)?.use {
+            contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
         } catch (_: Exception) {
