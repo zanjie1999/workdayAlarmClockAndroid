@@ -30,6 +30,8 @@ object MeSettings {
     const val KEY_WHITE = "white"
     // 显示歌词
     const val KEY_LYRICS = "lyrics"
+    // 显示唱片封面（播放平台歌曲时用封面替换壁纸）
+    const val KEY_SONG_COVER = "song_cover"
     // 锁定横屏
     const val KEY_LANDSCAPE = "landscape"
     // 强制竖屏布局
@@ -177,7 +179,7 @@ object MeSettings {
     // 每次增加设置项目，都需要维护下面这几个类型KEYS
     private val BOOLEAN_KEYS = setOf(
         KEY_DISABLE, KEY_NO_SCREEN, KEY_CLOCK, KEY_DESK_CLOCK, KEY_TSS, KEY_T24,
-        KEY_WHITE, KEY_LYRICS, KEY_LANDSCAPE, KEY_VERTICAL, KEY_ROUND, KEY_BADGE_MODE,
+        KEY_WHITE, KEY_LYRICS, KEY_SONG_COVER, KEY_LANDSCAPE, KEY_VERTICAL, KEY_ROUND, KEY_BADGE_MODE,
         KEY_AP, KEY_AUTO_BACK_CLOCK, KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY,
         KEY_CAMERA_SERVER, KEY_COMPUTER_SPEAKER, KEY_CAMERA_AUTO_BRIGHTNESS,
         KEY_CAMERA_CLOSE_SCREEN, KEY_CAMERA_CLOSE_SCREEN_LEVEL_1,

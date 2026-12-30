@@ -385,6 +385,9 @@ class MeService : Service() {
     @Volatile private var lyricLines = emptyList<LyricLine>()
     @Volatile private var lyricVersion = 0
     @Volatile private var hasPendingSongId = false
+    /** Go 推来的当前歌曲封面地址，空串表示没有封面 */
+    @Volatile var songCoverUrl: String = ""
+        private set
 
     // 存一下真实的屏幕尺寸，给fbinfo用
     var fbinfoX = 0
@@ -1938,6 +1941,9 @@ class MeService : Service() {
                     hasPendingSongId = false
                     print2LogView("歌曲ID无效: $s")
                 }
+            } else if (s == "SONGCV" || s.startsWith("SONGCV ")) {
+                // 空地址表示封面查不到/切到本地文件或直链，清掉旧封面
+                updateSongCover(if (s.length > 7) s.substring(7).trim() else "")
             } else if (s.startsWith("EQ ")) {
                 val settings = PlayerEq.Settings.parse(s.substring(3))
                 eqSettings = settings
@@ -2009,6 +2015,7 @@ class MeService : Service() {
                 print2LogView(deviceStatusJson())
             } else if (s == "STOP") {
                 print2LogView("停止播放")
+                updateSongCover("")
                 stopPlayback()
                 PlayQueueStore.onPlaybackChanged()
                 // 给超大的闹钟停止收起来
@@ -3212,6 +3219,25 @@ class MeService : Service() {
         }
     }
 
+    /**
+     * 更新当前歌曲封面并通知 desk/clock 重绘壁纸。
+     * 封面地址为空表示清掉旧封面，界面恢复原来的壁纸。
+     */
+    private fun updateSongCover(cover: String) {
+        val normalized = cover.trim()
+        if (songCoverUrl == normalized) return
+        songCoverUrl = normalized
+        notifySongCoverChanged()
+    }
+
+    /** 让正在显示的壁纸按当前封面状态（重新）应用 */
+    fun notifySongCoverChanged() {
+        mainHandler.post {
+            DeskActivity.me?.onSongCoverChanged()
+            ClockActivity.me?.onSongCoverChanged()
+        }
+    }
+
     @Synchronized
     private fun clearLyrics(clearSongId: Boolean = true) {
         lyricVersion++
@@ -3357,6 +3383,7 @@ class MeService : Service() {
 
     private fun stopPlayback(resetProgress: Boolean = true) {
         clearLyrics()
+        updateSongCover("")
         runOnPlaybackThread {
             clearSyncPlay()
             playbackGeneration++
@@ -3390,6 +3417,7 @@ class MeService : Service() {
             if (XiaozhiAssistant.smartToggle()) return
         }
         clearLyrics()
+        updateSongCover("")
         runOnPlaybackThread {
             clearSyncPlay()
             playbackGeneration++
