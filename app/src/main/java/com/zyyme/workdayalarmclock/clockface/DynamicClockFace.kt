@@ -11,6 +11,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -77,6 +78,7 @@ class DynamicClockFace @JvmOverloads constructor(
     private var draggingBanner = false
     private var dragStartY = 0f
     private var dragStartTranslation = 0f
+    private var bannerVelocityTracker: VelocityTracker? = null
 
     init {
         addView(digitView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -176,19 +178,26 @@ class DynamicClockFace @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!bannerInteractive) return false
+                // 小屏手表上通知条本身很小，命中区域往外放宽一圈更好按
+                val touchSlop = dp(12)
                 val top = banner.top + banner.translationY
                 val bottom = banner.bottom + banner.translationY
-                if (event.x < banner.left || event.x > banner.right || event.y < top || event.y > bottom) {
+                if (event.x < banner.left - touchSlop || event.x > banner.right + touchSlop ||
+                    event.y < top - touchSlop || event.y > bottom + touchSlop
+                ) {
                     return false
                 }
                 draggingBanner = true
                 dragStartY = event.y
                 dragStartTranslation = banner.translationY
                 banner.animate().cancel()
+                bannerVelocityTracker?.recycle()
+                bannerVelocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!draggingBanner) return false
+                bannerVelocityTracker?.addMovement(event)
                 val dy = event.y - dragStartY
                 banner.translationY = minOf(0f, dragStartTranslation + dy)
                 return true
@@ -196,8 +205,22 @@ class DynamicClockFace @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (!draggingBanner) return false
                 draggingBanner = false
-                val threshold = maxOf(banner.height * 0.35f, dp(24).toFloat())
-                if (event.actionMasked == MotionEvent.ACTION_UP && banner.translationY < -threshold) {
+                val tracker = bannerVelocityTracker
+                tracker?.addMovement(event)
+                tracker?.computeCurrentVelocity(1000)
+                val velocityY = tracker?.yVelocity ?: 0f
+                tracker?.recycle()
+                bannerVelocityTracker = null
+                // 上滑距离不用很大，或者快速轻扫一下也能收起
+                val threshold = (banner.height * 0.35f)
+                    .coerceIn(dp(8).toFloat(), dp(24).toFloat())
+                val flingThreshold = dp(350).toFloat()
+                val dy = event.y - dragStartY
+                val dismissed = event.actionMasked == MotionEvent.ACTION_UP && (
+                    banner.translationY < -threshold ||
+                        (dy < -dp(4).toFloat() && velocityY < -flingThreshold)
+                    )
+                if (dismissed) {
                     dismissedContent = currentContent
                     bannerShown = false
                     banner.animate().cancel()

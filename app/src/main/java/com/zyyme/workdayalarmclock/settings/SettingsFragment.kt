@@ -51,6 +51,10 @@ class SettingsFragment : SettingsBaseFragment() {
             false
         }
 
+        findPreference<Preference>("write_settings_entry")?.setOnPreferenceClickListener {
+            (activity as? SettingsActivity)?.requestWriteSettingsPermission()
+            true
+        }
         deviceAdminPref = findPreference("device_admin_entry")!!
         deviceAdminPref.setOnPreferenceClickListener {
             (activity as? SettingsActivity)?.openDeviceAdminSettings()
@@ -62,6 +66,14 @@ class SettingsFragment : SettingsBaseFragment() {
         }
         findPreference<Preference>("developer_options_entry")?.setOnPreferenceClickListener {
             (activity as? SettingsActivity)?.openDeveloperOptions()
+            true
+        }
+        findPreference<Preference>("android_settings_entry")?.setOnPreferenceClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+                toast("打开安卓设置失败")
+            }
             true
         }
         findPreference<Preference>("key_binding_entry")?.setOnPreferenceClickListener {

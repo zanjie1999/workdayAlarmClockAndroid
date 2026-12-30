@@ -83,6 +83,11 @@
 
     <PreferenceCategory android:title="系统设置">
         <Preference
+            android:key="write_settings_entry"
+            android:persistent="false"
+            android:summary="让调节亮度全局生效"
+            android:title="授权修改系统设置" />
+        <Preference
             android:key="device_admin_entry"
             android:persistent="false"
             android:title="授权熄屏权限" />
@@ -97,5 +102,9 @@
             android:key="developer_options_entry"
             android:persistent="false"
             android:title="打开开发者选项" />
+        <Preference
+            android:key="android_settings_entry"
+            android:persistent="false"
+            android:title="打开安卓设置" />
     </PreferenceCategory>
 </PreferenceScreen>

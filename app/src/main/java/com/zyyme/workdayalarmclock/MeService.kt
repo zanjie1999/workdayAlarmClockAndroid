@@ -252,6 +252,8 @@ class MeService : Service() {
         private const val MEDIA_TRACK_LONG_PRESS_DELAY_MS = 900L
         private const val MEDIA_TRACK_SEEK_INTERVAL_MS = 500L
         private const val MEDIA_TRACK_SEEK_STEP_MS = 5000
+        /** 绑定的AI唤醒键按住超过这么久再松手，才结束聆听提交 */
+        private const val AI_WAKE_KEY_HOLD_MS = 900L
         /** 命令写完等这么久，收 Go 的输出 */
         private const val COMMAND_OUTPUT_WAIT_MS = 500L
         /** 小智查应用列表的缓存时长，扫包要一两百毫秒，别每次调工具都扫 */
@@ -435,6 +437,9 @@ class MeService : Service() {
     private var mediaPlayKeyCode = 0
     private var mediaPlayLongPressTriggered = false
     private var mediaPlayLongPressRunnable: Runnable? = null
+    // 绑定的AI唤醒键：按下时刻，用来判断松手时是不是长按
+    private var aiWakeKeyCode = 0
+    private var aiWakeKeyDownAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -3502,6 +3507,17 @@ class MeService : Service() {
         // 按键绑定优先：命中的键直接执行绑定动作，不再走下面的硬编码逻辑
         val boundAction = KeyBindings.actionOf(keyCode)
         if (boundAction != null && boundAction != KeyBindings.ACTION_MULTI_CLICK) {
+            if (boundAction == KeyBindings.ACTION_NEXT || boundAction == KeyBindings.ACTION_PREVIOUS) {
+                // 绑定的上下曲键也支持长按快进快退
+                return handleMediaTrackKey(
+                    keyCode,
+                    isDown,
+                    if (boundAction == KeyBindings.ACTION_NEXT) 1 else -1
+                )
+            }
+            if (boundAction == KeyBindings.ACTION_AI_WAKE) {
+                return handleBoundAiWakeKey(keyCode, isDown, repeatCount)
+            }
             if (!isDown) return true
             if (repeatCount > 0) return true
             return performBoundAction(boundAction)
@@ -3657,9 +3673,40 @@ class MeService : Service() {
     }
 
     /**
-     * 处理实体/蓝牙上一首、下一首键。短按在抬起时切歌，长按后连续 seek。
+     * 绑定的AI唤醒键：按下触发唤醒；按住超过 [AI_WAKE_KEY_HOLD_MS] 后松手，
+     * 结束聆听并提交给小智。
      */
-    private fun handleMediaTrackKey(keyCode: Int, isDown: Boolean): Boolean {
+    private fun handleBoundAiWakeKey(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
+        if (isDown) {
+            if (repeatCount > 0 || aiWakeKeyCode == keyCode) return true
+            aiWakeKeyCode = keyCode
+            aiWakeKeyDownAt = System.currentTimeMillis()
+            print2LogView("按键绑定 唤醒小智")
+            XiaozhiAssistant.smartToggle(chime = true)
+            return true
+        }
+        if (aiWakeKeyCode != keyCode) return true
+        val held = System.currentTimeMillis() - aiWakeKeyDownAt >= AI_WAKE_KEY_HOLD_MS
+        aiWakeKeyCode = 0
+        if (held) {
+            print2LogView("按键绑定 AI唤醒 松手 结束聆听")
+            XiaozhiAssistant.finishListening()
+        }
+        return true
+    }
+
+    /**
+     * 处理上一首、下一首键。短按在抬起时切歌，长按后连续 seek。
+     * [directionOverride] 非 0 时按它定方向（绑定键用），否则按 keyCode 判断。
+     */
+    private fun handleMediaTrackKey(keyCode: Int, isDown: Boolean, directionOverride: Int = 0): Boolean {
+        val direction = if (directionOverride != 0) {
+            directionOverride
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            1
+        } else {
+            -1
+        }
         if (isDown) {
             // 部分设备会重复发送 ACTION_DOWN，保持同一次按键状态即可。
             if (mediaTrackKeyCode == keyCode) return true
@@ -3669,7 +3716,6 @@ class MeService : Service() {
             mediaTrackLongPressRunnable = Runnable {
                 if (mediaTrackKeyCode != keyCode || mediaTrackLongPressTriggered) return@Runnable
                 mediaTrackLongPressTriggered = true
-                val direction = if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
                 print2LogView(if (direction > 0) "长按媒体按键 快进" else "长按媒体按键 快退")
                 seekMediaTrack(direction)
                 mediaTrackSeekRunnable = object : Runnable {
@@ -3689,7 +3735,7 @@ class MeService : Service() {
         val wasLongPress = mediaTrackLongPressTriggered
         stopMediaTrackLongPress()
         if (!wasLongPress) {
-            if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (direction > 0) {
                 ClockActivity.me?.showMsg("下一首")
                 print2LogView("媒体按键 下一首")
                 requestTrackChange("next")

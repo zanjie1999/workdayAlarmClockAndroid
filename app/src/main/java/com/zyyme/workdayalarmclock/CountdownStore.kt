@@ -220,6 +220,8 @@ object CountdownStore {
     /** 小智：取消当前倒计时并关闭倒计时浮窗 */
     fun cancelReminder(context: Context) {
         ensureLoaded(context)
+        // 响铃中取消也要把到点提示音停掉
+        if (state == STATE_FINISHED) MeService.me?.stopCountdownAlert()
         pendingOverlayAction = OVERLAY_HIDE
         stop(context)
         notifyChanged()

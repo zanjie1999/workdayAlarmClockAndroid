@@ -25,7 +25,7 @@ object KeyBindings {
 
     val actions = listOf(
         Action(ACTION_MULTI_CLICK, "多击键"),
-        Action(ACTION_AI_WAKE, "AI唤醒"),
+        Action(ACTION_AI_WAKE, "AI唤醒（也可以按住说话）"),
         Action(ACTION_STOP, "停止"),
         Action(ACTION_PLAY_PAUSE, "播放暂停"),
         Action(ACTION_VOLUME_UP, "音量加"),

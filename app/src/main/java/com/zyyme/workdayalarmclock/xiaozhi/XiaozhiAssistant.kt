@@ -332,6 +332,18 @@ object XiaozhiAssistant {
     }
 
     /**
+     * 结束聆听并提交：通知服务端这段说完了，等识别和回复，不结束会话。
+     * 只在 LISTENING 时生效，其它状态忽略。
+     */
+    fun finishListening() {
+        post {
+            if (!sessionActive || stateMachine.state != XiaozhiStateMachine.State.LISTENING) return@post
+            log("手动结束聆听")
+            dispatch(XiaozhiStateMachine.Event.ListenCommit)
+        }
+    }
+
+    /**
      * 播放器真的出声了（点歌、歌单、播放链接、恢复播放，不管是谁触发的）。
      *
      * 播放一开始这轮对话就没什么可说的了：正在聆听就直接收场，
@@ -462,6 +474,7 @@ object XiaozhiAssistant {
         val suffix = if (hint.isNullOrBlank()) "" else "：$hint"
         log("开始会话$suffix")
         sessionActive = true
+        XiaozhiCaption.begin()
         reconnectCount = 0
         reusedCachedEndpoint = false
         turnLead.setLength(0)
@@ -491,7 +504,11 @@ object XiaozhiAssistant {
     }
 
     private fun stopInternal(reason: String) {
-        if (!sessionActive && stateMachine.state == XiaozhiStateMachine.State.IDLE) return
+        if (!sessionActive && stateMachine.state == XiaozhiStateMachine.State.IDLE) {
+            // 可能残留了迟到的字幕，兜底清掉
+            XiaozhiCaption.clear()
+            return
+        }
         log("结束会话：$reason")
         dispatch(XiaozhiStateMachine.Event.Stop(reason))
         finishSession()
@@ -506,6 +523,7 @@ object XiaozhiAssistant {
 
     private fun finishSession() {
         sessionActive = false
+        XiaozhiCaption.clear()
         stopAfterTurn = false
         wakeChimePending = false
         cancelTimers()
@@ -515,7 +533,6 @@ object XiaozhiAssistant {
         player?.stop()
         player = null
         closeTransport()
-        XiaozhiCaption.clear()
         // 顺序：先把音量还原，再恢复播放，避免恢复后第一下还是 duck 音量
         host?.setVoiceDuck(false)
         if (mediaPausedByUs) {
@@ -604,11 +621,13 @@ object XiaozhiAssistant {
             ) { freshCode, _ ->
                 // 服务端换新码：屏上字幕和设置里的按钮都要跟着变
                 post {
+                    if (!sessionActive) return@post
                     setCaption("激活码 $freshCode")
                     activationLabel = "激活码 $freshCode（点击重查）"
                 }
             }
             post {
+                if (!sessionActive) return@post
                 when (polled) {
                     is XiaozhiOtaClient.Result.Ok -> {
                         activationLabel = "已激活"

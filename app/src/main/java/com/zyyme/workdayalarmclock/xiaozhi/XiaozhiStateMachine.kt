@@ -32,6 +32,8 @@ class XiaozhiStateMachine(
         object TtsStop : Event()
         object PlaybackDrained : Event()
         object SilenceTimeout : Event()
+        /** 手动结束聆听（按住说话松手）：把已录的这段交给服务端识别 */
+        object ListenCommit : Event()
         object Interrupt : Event()
         data class Stop(val reason: String) : Event()
         data class TransportClosed(val reason: String) : Event()
@@ -172,6 +174,18 @@ class XiaozhiStateMachine(
                         SideEffect.StopCapture,
                         SideEffect.CancelSilence,
                         SideEffect.Log("静默超时，结束会话")
+                    )
+                )
+                else -> null
+            }
+
+            is Event.ListenCommit -> when (from) {
+                State.LISTENING -> go(
+                    from, State.THINKING,
+                    listOf(
+                        SideEffect.SendListenStop,
+                        SideEffect.StopCapture,
+                        SideEffect.CancelSilence
                     )
                 )
                 else -> null

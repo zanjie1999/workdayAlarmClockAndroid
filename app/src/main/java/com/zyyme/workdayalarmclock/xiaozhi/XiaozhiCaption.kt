@@ -17,9 +17,23 @@ object XiaozhiCaption {
     var text: String = ""
         private set
 
+    /** 会话是否还在进行：结束后迟到的 set 一律忽略，避免字幕卡在界面上 */
+    @Volatile
+    private var sessionAlive: Boolean = false
+
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
+    /** 会话开始：允许写字幕，并清掉上一轮可能残留的内容 */
+    fun begin() {
+        sessionAlive = true
+        if (!active && text.isEmpty()) return
+        active = false
+        text = ""
+        notifyChanged()
+    }
+
     fun set(value: String) {
+        if (!sessionAlive) return
         active = true
         if (text == value) return
         text = value
@@ -27,6 +41,7 @@ object XiaozhiCaption {
     }
 
     fun clear() {
+        sessionAlive = false
         if (!active && text.isEmpty()) return
         active = false
         text = ""
