@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
@@ -25,12 +26,22 @@ class MeMediaPlaybackManager(
     private lateinit var playbackStateBuilder: PlaybackStateCompat.Builder
     private var currentMediaSessionActiveState: Boolean = false
     var lastTitle = ""
+    private var lastDuration = 0L
+    private var lastArtist = "咩咩"
+    private var defaultAlbumArt: Bitmap? = null
+    private var currentAlbumArt: Bitmap? = null
 
     companion object {
         const val MEDIA_SESSION_TAG = "WorkdayAlarmClockMediaSession"
     }
 
     init {
+        defaultAlbumArt = try {
+            BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+        } catch (_: Exception) {
+            null
+        }
+        currentAlbumArt = defaultAlbumArt
         initializeMediaSession()
     }
 
@@ -201,18 +212,39 @@ class MeMediaPlaybackManager(
             print2LogView("updateMediaMetadata called but mediaSession is null")
             return
         }
+        if (albumArt != null) currentAlbumArt = albumArt
+        applyMediaMetadata(duration, title ?: "工作咩闹钟", artist ?: "咩咩")
+    }
 
+    /** 更新媒体控件封面；传 null 恢复默认 app logo */
+    fun updateAlbumArt(albumArt: Bitmap?) {
+        if (mediaSession == null) {
+            print2LogView("updateAlbumArt called but mediaSession is null")
+            return
+        }
+        currentAlbumArt = albumArt ?: defaultAlbumArt
+        applyMediaMetadata(lastDuration, lastTitle, lastArtist)
+    }
+
+    private fun applyMediaMetadata(duration: Long, title: String, artist: String) {
+        if (mediaSession == null) {
+            print2LogView("applyMediaMetadata called but mediaSession is null")
+            return
+        }
+        lastDuration = duration
+        lastArtist = artist
         val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title ?: "工作咩闹钟")
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist ?: "咩咩")
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration) // 使用从 Service 获取的时长
 
-        if (albumArt != null) {
+        val albumArt = currentAlbumArt
+        if (albumArt != null && !albumArt.isRecycled) {
             metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, albumArt)
         }
 
         mediaSession?.setMetadata(metadataBuilder.build())
-        lastTitle = title ?: "工作咩闹钟"
+        lastTitle = title
         print2LogView("MediaMetadata updated. Title: $title, Artist: $artist, Duration: $duration")
     }
 

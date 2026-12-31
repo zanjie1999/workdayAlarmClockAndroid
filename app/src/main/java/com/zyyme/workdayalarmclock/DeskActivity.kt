@@ -148,6 +148,9 @@ class DeskActivity : AppCompatActivity() {
     private lateinit var dateView: TextView
     private lateinit var echoRowView: View
     private lateinit var echoView: TextView
+    private lateinit var playerTopView: View
+    private lateinit var coverView: RoundedCoverView
+    private var defaultCoverBitmap: Bitmap? = null
     private lateinit var volumeControlView: View
     private lateinit var volumeIconView: ImageView
     private lateinit var volumeProgressView: SeekBar
@@ -201,13 +204,6 @@ class DeskActivity : AppCompatActivity() {
     private var wallpaperBitmap: Bitmap? = null
     /** GIF 动图壁纸，交给系统的 AnimatedImageDrawable 自己逐帧播 */
     private var wallpaperAnimatedDrawable: Drawable? = null
-    // 唱片封面：开启开关且当前有封面时临时替换壁纸，停播后恢复原壁纸
-    private var coverActive = false
-    private var coverLoading = false
-    private var coverShown = false
-    private var coverUrl = ""
-    private var coverBitmap: Bitmap? = null
-    private var coverLoadToken = 0
     private var framebufferBitmap: Bitmap? = null
     private lateinit var framebufferVideoView: FramebufferVideoSurfaceView
     private lateinit var framebufferVideoContainer: FrameLayout
@@ -638,6 +634,8 @@ class DeskActivity : AppCompatActivity() {
         dateView = findViewById(R.id.desk_date)
         echoRowView = findViewById(R.id.desk_echo_row)
         echoView = findViewById(R.id.desk_echo)
+        playerTopView = findViewById(R.id.desk_player_top)
+        coverView = findViewById(R.id.desk_cover)
         volumeControlView = findViewById(R.id.desk_volume_control)
         volumeIconView = findViewById(R.id.desk_volume_icon)
         volumeProgressView = findViewById(R.id.desk_volume_progress)
@@ -1371,6 +1369,7 @@ class DeskActivity : AppCompatActivity() {
 
     fun showAlarmControls(enabled: Boolean) {
         alarmMode = enabled
+        playerTopView.visibility = if (enabled) View.GONE else View.VISIBLE
         echoRowView.visibility = if (enabled) View.GONE else View.VISIBLE
         controlsView.visibility = if (enabled) View.GONE else View.VISIBLE
         progressView.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -1649,7 +1648,6 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun loadWallpaper() {
-        if (coverActive) return
         stopWallpaperAnimation()
         wallpaperAnimatedDrawable = null
         releaseWallpaperPlayer()
@@ -1705,92 +1703,44 @@ class DeskActivity : AppCompatActivity() {
 
     internal fun onSongCoverChanged() {
         runOnUiThread {
-            if (isFinishing || !::wallpaperView.isInitialized) return@runOnUiThread
+            if (isFinishing || !::wallpaperView.isInitialized || !::coverView.isInitialized) return@runOnUiThread
             syncSongCoverDisplay()
         }
     }
 
-    /** 开关、封面地址变化时调用：有封面就下载替换壁纸，否则恢复原壁纸 */
+    /** 开关、封面变化时调用：开启时隐藏音量条并在左侧显示封面方块，关闭时恢复原布局 */
     private fun syncSongCoverDisplay() {
-        if (isFinishing || !::wallpaperView.isInitialized) return
-        if (!MeSettings.isEnabled(this, MeSettings.KEY_SONG_COVER)) {
-            hideSongCover()
+        if (isFinishing || !::wallpaperView.isInitialized || !::coverView.isInitialized) return
+        val showCover = MeSettings.isEnabled(this, MeSettings.KEY_SONG_COVER)
+        val coverVisibility = if (showCover) View.VISIBLE else View.GONE
+        if (coverView.visibility != coverVisibility) coverView.visibility = coverVisibility
+        val volumeVisibility = if (showCover) View.GONE else View.VISIBLE
+        if (volumeControlView.visibility != volumeVisibility) {
+            volumeControlView.visibility = volumeVisibility
+        }
+        if (!showCover) {
+            coverView.setCoverBitmap(null)
+            updateVolumeControl()
             return
         }
-        val url = MeService.me?.songCoverUrl.orEmpty()
-        if (url.isEmpty()) {
-            hideSongCover()
-            return
+        val bitmap = MeService.me?.songCoverBitmap
+        if (bitmap != null && !bitmap.isRecycled) {
+            coverView.setCoverBitmap(bitmap)
+        } else {
+            coverView.setCoverBitmap(appLogoBitmap())
         }
-        if (coverUrl == url && (coverLoading || coverBitmap != null)) return
-        coverLoadToken++
-        val token = coverLoadToken
-        coverActive = true
-        coverLoading = true
-        coverUrl = url
-        val maxWidth = resources.displayMetrics.widthPixels
-        val maxHeight = resources.displayMetrics.heightPixels
-        Thread {
-            val bitmap = SongCoverLoader.load(url, maxWidth, maxHeight)
-            runOnUiThread {
-                if (token != coverLoadToken) {
-                    bitmap?.recycle()
-                    return@runOnUiThread
-                }
-                if (isFinishing) {
-                    bitmap?.recycle()
-                    return@runOnUiThread
-                }
-                coverLoading = false
-                if (bitmap == null) {
-                    coverActive = false
-                    coverUrl = ""
-                    hideSongCover()
-                    return@runOnUiThread
-                }
-                showSongCover(bitmap)
-            }
-        }.start()
     }
 
-    private fun showSongCover(bitmap: Bitmap) {
-        stopWallpaperAnimation()
-        releaseWallpaperPlayer()
-        videoWallpaperFile = null
-        wallpaperVideoView.visibility = View.GONE
-        wallpaperAnimatedDrawable = null
-        val old = coverBitmap
-        coverBitmap = bitmap
-        wallpaperView.setImageBitmap(bitmap)
-        wallpaperView.visibility = View.VISIBLE
-        coverShown = true
-        val previousWallpaper = wallpaperBitmap
-        if (previousWallpaper != null && previousWallpaper !== bitmap && !previousWallpaper.isRecycled) {
-            previousWallpaper.recycle()
+    private fun appLogoBitmap(): Bitmap? {
+        val cached = defaultCoverBitmap
+        if (cached != null && !cached.isRecycled) return cached
+        val decoded = try {
+            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        } catch (_: Exception) {
+            null
         }
-        wallpaperBitmap = null
-        if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
-    }
-
-    private fun hideSongCover() {
-        val hadCover = coverActive || coverLoading || coverShown || coverBitmap != null
-        coverLoadToken++
-        coverActive = false
-        coverLoading = false
-        coverUrl = ""
-        if (!hadCover) {
-            recycleCoverBitmap()
-            return
-        }
-        coverShown = false
-        loadWallpaper()
-        recycleCoverBitmap()
-    }
-
-    private fun recycleCoverBitmap() {
-        val old = coverBitmap ?: return
-        coverBitmap = null
-        if (!old.isRecycled) old.recycle()
+        defaultCoverBitmap = decoded
+        return decoded
     }
 
     private fun isGifWallpaper(file: File): Boolean {
@@ -2431,8 +2381,6 @@ class DeskActivity : AppCompatActivity() {
         hideFramebufferFrame()
         wallpaperBitmap?.let { if (!it.isRecycled) it.recycle() }
         wallpaperBitmap = null
-        coverLoadToken++
-        recycleCoverBitmap()
         if (me === this) me = null
         super.onDestroy()
     }

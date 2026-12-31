@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.roundToInt
 
 /**
  * 后台下载唱片封面并解码成 Bitmap。
@@ -38,9 +39,27 @@ object SongCoverLoader {
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
         }
         return try {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (decoded == null) null else fitWithin(decoded, maxWidth, maxHeight)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun fitWithin(bitmap: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        if (maxWidth <= 0 || maxHeight <= 0) return bitmap
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= maxWidth && height <= maxHeight) return bitmap
+        val scale = minOf(maxWidth.toFloat() / width, maxHeight.toFloat() / height)
+        val targetWidth = (width * scale).roundToInt().coerceAtLeast(1)
+        val targetHeight = (height * scale).roundToInt().coerceAtLeast(1)
+        return try {
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+            if (scaled !== bitmap) bitmap.recycle()
+            scaled
+        } catch (_: Exception) {
+            bitmap
         }
     }
 

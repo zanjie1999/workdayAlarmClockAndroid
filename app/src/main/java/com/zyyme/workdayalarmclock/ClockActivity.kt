@@ -128,6 +128,7 @@ class ClockActivity : AppCompatActivity() {
     }
 
     var isKeepScreenOn = false
+    private lateinit var alarmStopButton: TextView
 
     private var showMsgUntil = 0L
     private var showMsgText: String? = null
@@ -262,11 +263,7 @@ class ClockActivity : AppCompatActivity() {
     private var wallpaperAnimatedDrawable: Drawable? = null
     // 唱片封面：开启开关且当前有封面时临时替换壁纸，停播后恢复原壁纸
     private var coverActive = false
-    private var coverLoading = false
-    private var coverShown = false
-    private var coverUrl = ""
-    private var coverBitmap: Bitmap? = null
-    private var coverLoadToken = 0
+    private var coverShownBitmap: Bitmap? = null
     private lateinit var framebufferOverlay: ImageView
     private var framebufferBitmap: Bitmap? = null
     private lateinit var framebufferVideoView: FramebufferVideoSurfaceView
@@ -425,6 +422,15 @@ class ClockActivity : AppCompatActivity() {
         setContentView(R.layout.activity_clock)
 //        mediaButtonReceiverInit()
 
+        alarmStopButton = findViewById(R.id.clock_alarm_stop)
+        alarmStopButton.setOnClickListener {
+            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
+            showAlarmControls(false)
+        }
+        if (intent.getBooleanExtra(DeskActivity.EXTRA_ALARM_MODE, false)) {
+            showAlarmControls(true)
+        }
+
         wallpaperView = findViewById(R.id.clock_wallpaper)
         wallpaperMaskView = findViewById(R.id.clock_wallpaper_mask)
         wallpaperVideoView = findViewById(R.id.clock_wallpaper_video)
@@ -568,8 +574,16 @@ class ClockActivity : AppCompatActivity() {
         if (intent != null) {
             setIntent(intent)
             returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
+            if (intent.getBooleanExtra(DeskActivity.EXTRA_ALARM_MODE, false)) {
+                showAlarmControls(true)
+            }
         }
         restoreFullscreenAfterTransition()
+    }
+
+    fun showAlarmControls(enabled: Boolean) {
+        if (!::alarmStopButton.isInitialized) return
+        alarmStopButton.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     override fun onStart() {
@@ -1973,47 +1987,20 @@ class ClockActivity : AppCompatActivity() {
         }
     }
 
-    /** 开关、封面地址变化时调用：有封面就下载替换壁纸，否则恢复原壁纸 */
+    /** 开关、封面变化时调用：有封面就显示封面壁纸，否则恢复原壁纸 */
     private fun syncSongCoverDisplay() {
         if (isFinishing || !::wallpaperView.isInitialized) return
-        if (!MeSettings.isEnabled(this, MeSettings.KEY_SONG_COVER)) {
+        val bitmap = if (MeSettings.isEnabled(this, MeSettings.KEY_SONG_COVER)) {
+            MeService.me?.songCoverBitmap
+        } else {
+            null
+        }
+        if (bitmap == null || bitmap.isRecycled) {
             hideSongCover()
             return
         }
-        val url = MeService.me?.songCoverUrl.orEmpty()
-        if (url.isEmpty()) {
-            hideSongCover()
-            return
-        }
-        if (coverUrl == url && (coverLoading || coverBitmap != null)) return
-        coverLoadToken++
-        val token = coverLoadToken
-        coverActive = true
-        coverLoading = true
-        coverUrl = url
-        val maxWidth = resources.displayMetrics.widthPixels
-        val maxHeight = resources.displayMetrics.heightPixels
-        Thread {
-            val bitmap = SongCoverLoader.load(url, maxWidth, maxHeight)
-            runOnUiThread {
-                if (token != coverLoadToken) {
-                    bitmap?.recycle()
-                    return@runOnUiThread
-                }
-                if (isFinishing) {
-                    bitmap?.recycle()
-                    return@runOnUiThread
-                }
-                coverLoading = false
-                if (bitmap == null) {
-                    coverActive = false
-                    coverUrl = ""
-                    hideSongCover()
-                    return@runOnUiThread
-                }
-                showSongCover(bitmap)
-            }
-        }.start()
+        if (coverActive && coverShownBitmap === bitmap) return
+        showSongCover(bitmap)
     }
 
     private fun showSongCover(bitmap: Bitmap) {
@@ -2022,35 +2009,20 @@ class ClockActivity : AppCompatActivity() {
         videoWallpaperFile = null
         wallpaperVideoView.visibility = View.GONE
         wallpaperAnimatedDrawable = null
-        val old = coverBitmap
-        coverBitmap = bitmap
+        coverActive = true
+        coverShownBitmap = bitmap
         wallpaperView.setImageBitmap(bitmap)
         wallpaperView.visibility = View.VISIBLE
         wallpaperLoaded = true
-        coverShown = true
         applyWallpaperMaskVisibility()
-        if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
     }
 
     private fun hideSongCover() {
-        val hadCover = coverActive || coverLoading || coverShown || coverBitmap != null
-        coverLoadToken++
+        val hadCover = coverActive || coverShownBitmap != null
         coverActive = false
-        coverLoading = false
-        coverUrl = ""
-        if (!hadCover) {
-            recycleCoverBitmap()
-            return
-        }
-        coverShown = false
+        coverShownBitmap = null
+        if (!hadCover) return
         loadClockWallpaper()
-        recycleCoverBitmap()
-    }
-
-    private fun recycleCoverBitmap() {
-        val old = coverBitmap ?: return
-        coverBitmap = null
-        if (!old.isRecycled) old.recycle()
     }
 
     private fun isGifWallpaper(file: File): Boolean {
@@ -2391,8 +2363,6 @@ class ClockActivity : AppCompatActivity() {
         timeHandler.removeCallbacks(overlayAutoHideRunnable)
         runnable?.let { clockTicker.cancel(it) }
         hideFramebufferFrame()
-        coverLoadToken++
-        recycleCoverBitmap()
         if (::wallpaperView.isInitialized) hideClockWallpaper()
 //        stopService(Intent(this, MeService::class.java))
 //        Toast.makeText(this, "${this.getString(R.string.app_name)} 在后台运行", Toast.LENGTH_SHORT).show()

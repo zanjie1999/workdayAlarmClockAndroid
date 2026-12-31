@@ -333,6 +333,7 @@ class MeService : Service() {
     private var notificationManager: NotificationManager? = null
     private var notificationTitle: String = ""
     private var notificationLargeIcon: Bitmap? = null
+    private var defaultNotificationIcon: Bitmap? = null
     private var notificationContentIntent: PendingIntent? = null
     private var nextWakePendingIntent: PendingIntent? = null
     private var preWakePendingIntent: PendingIntent? = null
@@ -388,6 +389,10 @@ class MeService : Service() {
     /** Go 推来的当前歌曲封面地址，空串表示没有封面 */
     @Volatile var songCoverUrl: String = ""
         private set
+    /** 当前歌曲封面（展示用，Desk 封面方格 / Clock 封面壁纸共用），null 表示没有封面或还在加载 */
+    @Volatile var songCoverBitmap: Bitmap? = null
+        private set
+    private var coverLoadToken = 0
 
     // 存一下真实的屏幕尺寸，给fbinfo用
     var fbinfoX = 0
@@ -571,7 +576,8 @@ class MeService : Service() {
 
         // 播放控制通知同时承担保活通知：MediaStyle + MediaSession，8.0 开始 channel 不是个字符串 不会保持唤醒
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        notificationLargeIcon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        defaultNotificationIcon = BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        notificationLargeIcon = defaultNotificationIcon
         if (Build.VERSION.SDK_INT >= 26) {
             val importance = NotificationManager.IMPORTANCE_LOW
             val notificationChannel = NotificationChannel(NOTIFICATION_CHANNEL_ID, "播放控制通知", importance).apply {
@@ -2023,6 +2029,7 @@ class MeService : Service() {
                     if (DeskActivity.me?.alarmMode == true) {
                         DeskActivity.me?.showAlarmControls(false)
                     }
+                    ClockActivity.me?.showAlarmControls(false)
                 }
             } else if (s == "SEEK") {
                 // 全屋同步播放补偿
@@ -2110,7 +2117,10 @@ class MeService : Service() {
             } else if (s == "SCREENOFF") {
                 requestScreenOff()
             } else if (s == "ALARMSTOP") {
-                mainHandler.post { DeskActivity.me?.showAlarmControls(false) }
+                mainHandler.post {
+                    DeskActivity.me?.showAlarmControls(false)
+                    ClockActivity.me?.showAlarmControls(false)
+                }
                 if (!shouldKeepScreenOnForAlarm()) {
                     requestScreenOff()
                 }
@@ -2605,6 +2615,7 @@ class MeService : Service() {
         playbackDurationMs = 0
         pendingSeekPositionMs = null
         clearLyrics()
+        updateSongCover("")
 
         print2LogView(if (fromError) "play重试失败，跳到下一首" else "play播放完成")
         onPause()
@@ -3220,17 +3231,51 @@ class MeService : Service() {
     }
 
     /**
-     * 更新当前歌曲封面并通知 desk/clock 重绘壁纸。
-     * 封面地址为空表示清掉旧封面，界面恢复原来的壁纸。
+     * 更新当前歌曲封面地址。地址为空表示没有封面，
+     * Desk/Clock 和通知媒体控件都会恢复默认 app logo。
      */
     private fun updateSongCover(cover: String) {
         val normalized = cover.trim()
         if (songCoverUrl == normalized) return
         songCoverUrl = normalized
-        notifySongCoverChanged()
+        loadSongCover(normalized)
     }
 
-    /** 让正在显示的壁纸按当前封面状态（重新）应用 */
+    /** 统一下载当前歌曲封面，供界面和通知/媒体控件共用 */
+    private fun loadSongCover(url: String) {
+        mainHandler.post {
+            coverLoadToken++
+            val token = coverLoadToken
+            songCoverBitmap = null
+            applySongCoverArt(null)
+            notifySongCoverChanged()
+            if (url.isEmpty()) return@post
+            val metrics = resources.displayMetrics
+            val coverSize = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(512)
+            Thread {
+                val bitmap = SongCoverLoader.load(url, coverSize, coverSize)
+                mainHandler.post {
+                    if (token != coverLoadToken) {
+                        bitmap?.recycle()
+                        return@post
+                    }
+                    if (bitmap == null) return@post
+                    songCoverBitmap = bitmap
+                    applySongCoverArt(bitmap)
+                    notifySongCoverChanged()
+                }
+            }.start()
+        }
+    }
+
+    /** 更新通知大图标和系统媒体控件的封面，art 为 null 时恢复默认 app logo */
+    private fun applySongCoverArt(art: Bitmap?) {
+        notificationLargeIcon = art ?: defaultNotificationIcon
+        meMediaPlaybackManager?.updateAlbumArt(art)
+        refreshNotification()
+    }
+
+    /** 让正在显示的封面按当前状态重新应用 */
     fun notifySongCoverChanged() {
         mainHandler.post {
             DeskActivity.me?.onSongCoverChanged()

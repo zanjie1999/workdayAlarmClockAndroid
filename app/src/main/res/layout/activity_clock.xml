@@ -764,4 +764,27 @@
         </ScrollView>
     </LinearLayout>
 
+    <!-- 闹钟模式停止按钮：叠在最上层，底部居中 -->
+    <TextView
+        android:id="@+id/clock_alarm_stop"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="24dp"
+        android:background="@drawable/bg_player_panel"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:paddingLeft="48dp"
+        android:paddingTop="20dp"
+        android:paddingRight="48dp"
+        android:paddingBottom="20dp"
+        android:text="闹钟停止"
+        android:textColor="@color/white"
+        android:textSize="40sp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
 </androidx.constraintlayout.widget.ConstraintLayout>
