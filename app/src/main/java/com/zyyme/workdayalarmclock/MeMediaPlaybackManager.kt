@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
@@ -28,7 +27,6 @@ class MeMediaPlaybackManager(
     var lastTitle = ""
     private var lastDuration = 0L
     private var lastArtist = "咩咩"
-    private var defaultAlbumArt: Bitmap? = null
     private var currentAlbumArt: Bitmap? = null
 
     companion object {
@@ -36,12 +34,6 @@ class MeMediaPlaybackManager(
     }
 
     init {
-        defaultAlbumArt = try {
-            BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
-        } catch (_: Exception) {
-            null
-        }
-        currentAlbumArt = defaultAlbumArt
         initializeMediaSession()
     }
 
@@ -216,13 +208,13 @@ class MeMediaPlaybackManager(
         applyMediaMetadata(duration, title ?: "工作咩闹钟", artist ?: "咩咩")
     }
 
-    /** 更新媒体控件封面；传 null 恢复默认 app logo */
+    /** 更新媒体控件封面；传 null 清空封面（不设置 album art） */
     fun updateAlbumArt(albumArt: Bitmap?) {
         if (mediaSession == null) {
             print2LogView("updateAlbumArt called but mediaSession is null")
             return
         }
-        currentAlbumArt = albumArt ?: defaultAlbumArt
+        currentAlbumArt = albumArt
         applyMediaMetadata(lastDuration, lastTitle, lastArtist)
     }
 

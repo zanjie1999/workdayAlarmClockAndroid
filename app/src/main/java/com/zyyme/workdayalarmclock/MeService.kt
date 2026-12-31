@@ -3268,7 +3268,7 @@ class MeService : Service() {
         }
     }
 
-    /** 更新通知大图标和系统媒体控件的封面，art 为 null 时恢复默认 app logo */
+    /** 更新通知大图标和系统媒体控件的封面，art 为 null 时通知用默认 app logo、album art 清空 */
     private fun applySongCoverArt(art: Bitmap?) {
         notificationLargeIcon = art ?: defaultNotificationIcon
         meMediaPlaybackManager?.updateAlbumArt(art)
