@@ -270,8 +270,7 @@ http://设备IP:8880/abc/brightness
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/2049e500-0c19-45d7-81dc-37bf41902412" />
 
 横屏时则是左右布局：  
-<img width="1280" height="960" alt="10a54be1cde8e8e8f0e29c3d501a0f35_720" src="https://github.com/user-attachments/assets/23a5293f-3952-460b-971e-95a0b65f1b00" />
-
+<img width="1280" height="799" alt="image" src="https://github.com/user-attachments/assets/72f150dd-3977-4cc9-91e0-94321a1f9ef4" />
 
 
 开启吧唧模式后会只显示图片，可以设置多张图片，在菜单中切换，每小时自动切换，支持图片和视频（同 大屏时钟模式）  
@@ -285,11 +284,13 @@ http://设备IP:8880/abc/brightness
 <img width="1664" alt="image" src="https://github.com/user-attachments/assets/17504295-6d17-4f24-ba9d-18df6b56ecde" />  
 歌词、天气报警等提示信息将以悬浮通知的方式显示  
 另外主题色中还有低配版液态玻璃，配合壁纸效果还行  
+<img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/bcaaea90-dbbd-42ed-a640-cfdeba5c5b0d" />
+
 
 
 ### 大屏时钟模式
 在右上角菜单中勾选 使用大屏时钟 即可开启，再点击顶部空白区域即可进入，勾选 时钟模式 可以默认启动到时钟模式  
-<img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/8de92b6d-7a15-4380-a721-4c5a14292a18" />  
+<img width="1280" height="797" alt="image" src="https://github.com/user-attachments/assets/24742a4a-b9a0-46be-bd56-800ef2ce6ef8" />
 长按中间的空白区域，可以进入设置，调节各个组件的位置和设置壁纸  
 也可以长按方向键确认键或回车键打开设置；设置打开后可用方向键移动、确认键或回车键选择  
 在左右边上下滑动可以调节亮度和音量  
